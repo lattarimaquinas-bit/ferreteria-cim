@@ -29,15 +29,18 @@ function setup(original = JSON.stringify(empty)) {
   };
   function node(selector) {
     if (!nodes.has(selector)) nodes.set(selector,{
-      options:[],isConnected:true,innerHTML:'',open:false,
-      insertAdjacentHTML() {},querySelector:node,querySelectorAll:()=>[],closest:()=>node('.stack'),
+      options:[],isConnected:true,innerHTML:'',value:'',open:false,
+      insertAdjacentHTML() {},setAttribute() {},querySelector:node,querySelectorAll:()=>[],closest:node,
       showModal() { this.open = true; },close() { this.open = false; },
     });
     return nodes.get(selector);
   }
   const context = vm.createContext({
     localStorage, window:{}, document:{querySelector:node,querySelectorAll:()=>[],addEventListener() {}},
-    crypto:webcrypto, TextEncoder,setTimeout:()=>0,clearTimeout() {},downloads,
+    crypto:webcrypto, TextEncoder, structuredClone, FormData:class {
+      constructor(values) { this.values=values; }
+      get(key) { return this.values[key] ?? ''; }
+    },setTimeout:()=>0,clearTimeout() {},downloads,
     alert: message=>warnings.push(message),
   });
   for (const file of ['comisiones.js','app.js']) {
@@ -46,6 +49,7 @@ function setup(original = JSON.stringify(empty)) {
   vm.runInContext("download = (name,raw) => downloads.push({name,raw}); view = 'datos'; render()",context);
   return {
     storage, localStorage, node, warnings, writes, downloads,
+    run: source => vm.runInContext(source,context),
     rename: name => { context.testName = name; vm.runInContext('companyNames[companyId] = testName',context); },
     make: (data,company='bonfigli') => vm.runInContext('makeBackup',context)(data,company),
     inspect: value => vm.runInContext('inspectBackup',context)(JSON.stringify(value)),
@@ -57,6 +61,67 @@ function setup(original = JSON.stringify(empty)) {
     confirm: () => node('#confirm-restore').onclick(),
   };
 }
+
+test('guarda plazos por empresa y aplica el vencimiento solo al cargar facturas nuevas',async () => {
+  const customer = {id:'c1',name:'Cliente sintético',phone:'',address:'',notes:'',followup:'',opening:0,discount:0};
+  const historical = {id:'old',clientId:'c1',number:'Anterior',amount:100,date:'2024-01-01',due:'2024-01-10',notes:''};
+  const original = {...empty,clients:[customer,{...customer,id:'c2',name:'Otro'}],invoices:[historical]};
+  const crm = setup(JSON.stringify(original));
+  const submit = (id,target) => crm.node('#'+id).onsubmit({preventDefault() {},target});
+  const value = (id,v) => { crm.node('#'+id).value=v; };
+  const saveTerm = (customerId,term) => {
+    crm.run(`editClient('${customerId}')`);
+    submit('client-form',{name:customer.name,'payment-term':term});
+  };
+  crm.storage.set(dimafe,JSON.stringify({...empty,clients:[customer]}));
+  saveTerm('c1','30');
+  saveTerm('c2','0');
+  for (const bad of ['-1','1.5','abc','99999999']) saveTerm('c1',bad);
+  const bonfigliData = JSON.parse(crm.storage.get(bonfigli));
+  assert.deepEqual(bonfigliData.clients.map(c=>c.paymentTermDays),[30,0]);
+  assert.deepEqual(bonfigliData.invoices,[historical]);
+  const backup = await crm.make(bonfigliData);
+  assert.deepEqual(JSON.parse(JSON.stringify((await crm.inspect(backup)).backup.data)),bonfigliData);
+  assert.throws(()=>crm.run('validateBackup({...db,clients:db.clients.map(c=>({...c,paymentTermDays:"30"}))})'));
+
+  crm.run('loadCompany(); editInvoice()');
+  const issued = crm.node('#invoice-date'), due = crm.node('#invoice-due'), select = crm.node('#invoice-client');
+  issued.value='2024-01-30';
+  select.value='c1'; select.onchange();
+  assert.equal(due.value,'2024-02-29');
+  issued.value='2024-12-15'; issued.oninput();
+  assert.equal(due.value,'2025-01-14');
+  select.value='c2'; select.onchange();
+  assert.equal(due.value,'2024-12-15');
+  select.value='c1'; select.onchange();
+  due.value='2025-01-20'; due.oninput();
+  issued.value='2024-12-16'; issued.oninput();
+  assert.equal(due.value,'2025-01-20');
+  value('invoice-number','Nueva');
+  value('invoice-amount','100');
+  issued.value='2024-02-30';
+  submit('invoice-form');
+  assert.equal(JSON.parse(crm.storage.get(bonfigli)).invoices.length,1);
+  issued.value='2024-12-16';
+  submit('invoice-form');
+  const saved = JSON.parse(crm.storage.get(bonfigli));
+  assert.equal(saved.invoices[1].due,'2025-01-20');
+  crm.run("editInvoice('old')");
+  assert.match(crm.node('#modal-body').innerHTML,/id="invoice-due"[^>]+value="2024-01-10"/);
+  crm.run('$("#invoice-search").value=""; $("#invoice-filter").value="overdue"; $("#invoice-filter").onchange()');
+  assert.match(crm.node('#invoice-results').innerHTML,/Vencida/);
+  assert.match(crm.run('invoiceRows([{...db.invoices[0],pending:0,paid:100}],"2025-01-01")'),/Pagada/);
+  assert.match(crm.run('invoiceRows([{...db.invoices[0],pending:100}],"2024-01-10")'),/Vence hoy/);
+
+  crm.run("companyId='2'; KEY='ferreteria-crm-v1-company-2'; loadCompany(); editInvoice()");
+  assert.equal(crm.run("client('c1').paymentTermDays"),undefined);
+  assert.match(crm.node('#invoice-due-help').textContent,/manualmente/);
+  saveTerm('c1','45');
+  assert.equal(JSON.parse(crm.storage.get(dimafe)).clients[0].paymentTermDays,45);
+  saveTerm('c1','');
+  assert.equal(JSON.parse(crm.storage.get(dimafe)).clients[0].paymentTermDays,undefined);
+  assert.deepEqual(JSON.parse(crm.storage.get(bonfigli)),saved);
+});
 
 test('exporta metadatos verificables y rechaza datos, conteos o empresa alterados',async () => {
   const crm = setup();
