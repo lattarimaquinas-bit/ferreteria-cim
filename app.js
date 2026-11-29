@@ -5,6 +5,16 @@ const COMPANY_LOGOS = {
   '2': 'logos/dimafer-oscuro.png',
 };
 let companyNames = {'1':'Bonfigli','2':'Dimafe'};
+const BACKUP_COMPANIES = {
+  '1': {id:'bonfigli', name:'Bonfigli'},
+  '2': {id:'dimafe', name:'Dimafe'},
+};
+const BACKUP_VERSION = 1;
+const CRM_VERSION = '42';
+const BACKUP_COLLECTIONS = {
+  clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
+  payments:'Pagos', commissionSales:'Ventas de comisiones',
+};
 try { const prefs = JSON.parse(localStorage.getItem('ferreteria-companies') || 'null'); if(prefs && ['1','2'].includes(prefs.active)) companyId=prefs.active; for(const id of ['1','2'])if(typeof prefs?.names?.[id]==='string' && prefs.names[id].trim())companyNames[id]=prefs.names[id]; } catch {}
 let KEY = companyId==='1'?'ferreteria-crm-v1':'ferreteria-crm-v1-company-2';
 const $ = (s, root = document) => root.querySelector(s);
@@ -793,14 +803,171 @@ async function downloadOrderPdf(id,button) {
   finally{if(button){button.disabled=false;button.textContent=original;}}
 }
 function download(name,content,type) {const url=URL.createObjectURL(new Blob([content],{type}));const a=document.createElement('a');a.href=url;a.download=`empresa-${companyId}-${name}`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+function backupCounts(data) {
+  return Object.fromEntries(Object.keys(BACKUP_COLLECTIONS).map(key=>[key,data[key]?.length ?? 0]));
+}
+async function sha256(value) {
+  if (!globalThis.crypto?.subtle) throw Error('Abrí el CRM por HTTPS o localhost para verificar el respaldo.');
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const digest = await crypto.subtle.digest('SHA-256',bytes);
+  return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+function backupDigest({format,version,appVersion,company,createdAt,counts,data}) {
+  return sha256([format,version,appVersion,company,createdAt,counts,data]);
+}
+async function makeBackup(data,company,createdAt = new Date().toISOString()) {
+  validateBackup(data);
+  const backup = {format:'cim-crm',version:BACKUP_VERSION,appVersion:CRM_VERSION,company,createdAt,counts:backupCounts(data),data};
+  const checksum = await backupDigest(backup);
+  return {...backup,checksum};
+}
+async function inspectBackup(raw) {
+  const backup = JSON.parse(raw.replace(/^\uFEFF/,''));
+  if (!backup || typeof backup !== 'object' || Array.isArray(backup)) throw Error('Estructura de respaldo incorrecta.');
+  if (!Object.hasOwn(backup,'company')) {
+    let counts;
+    try { validateBackup(backup); counts = backupCounts(backup); } catch {}
+    return {counts,blocked:'El respaldo no tiene identificación interna de empresa. Su origen requiere validación independiente antes de poder restaurarlo.'};
+  }
+  const source = Object.values(BACKUP_COMPANIES).find(company=>company.id===backup.company);
+  if (!source) return {blocked:'El identificador de empresa del respaldo es desconocido.'};
+  if (backup.format!=='cim-crm' || backup.version!==BACKUP_VERSION ||
+      typeof backup.appVersion!=='string' || !/^\d+$/.test(backup.appVersion)) throw Error('Formato o versión de respaldo incompatible.');
+  const timestamp = new Date(backup.createdAt);
+  if (typeof backup.createdAt!=='string' || !Number.isFinite(timestamp.getTime()) ||
+      timestamp.toISOString()!==backup.createdAt) throw Error('Fecha de respaldo inválida.');
+  validateBackup(backup.data);
+  const counts = backupCounts(backup.data);
+  if (!backup.counts || Object.keys(backup.counts).length!==Object.keys(counts).length ||
+      Object.keys(counts).some(key=>backup.counts[key]!==counts[key])) throw Error('Los conteos del respaldo no coinciden con sus datos.');
+  if (backup.checksum!==await backupDigest(backup)) throw Error('La huella de integridad del respaldo no coincide.');
+  return {source,backup,counts};
+}
+function recoveryPrefix(key) { return `${key}:pre-restore:`; }
+function replaceFromBackup(backup,destination,key,original,copy) {
+  if (destination!==BACKUP_COMPANIES[companyId] || key!==KEY || backup.company!==destination.id) {
+    throw Error('Cambió la empresa activa. Volvé a abrir el respaldo.');
+  }
+  if (localStorage.getItem(key)!==original) throw Error('Los datos de destino cambiaron. Volvé a abrir el respaldo.');
+  const next = {...backup.data,invoices:backup.data.invoices ?? []};
+  const copyKey = `${recoveryPrefix(key)}${copy.createdAt}:${uid()}`;
+  const recovery = JSON.stringify(copy);
+  localStorage.setItem(copyKey,recovery);
+  if (localStorage.getItem(copyKey)!==recovery) throw Error('No se pudo verificar la copia previa.');
+  if (localStorage.getItem(key)!==original) throw Error('Los datos de destino cambiaron. Volvé a abrir el respaldo.');
+  localStorage.setItem(key,JSON.stringify(next));
+  db = next;
+  storageBlocked = false;
+}
+async function previewRestore(input) {
+  const file = input.files[0];
+  if (!file) return;
+  input.disabled = true;
+  const destination = BACKUP_COMPANIES[companyId];
+  const key = KEY;
+  try {
+    const result = await inspectBackup(await file.text());
+    if (key!==KEY || !input.isConnected) return;
+    const {source,backup,counts} = result;
+    const blocked = result.blocked || (source!==destination ? 'El respaldo pertenece a otra empresa.' : '');
+    const target = companyNames[companyId]===destination.name ? destination.name : `${destination.name} (${companyNames[companyId]})`;
+    const metadata = backup ? `<p>Fecha <strong>${esc(new Date(backup.createdAt).toLocaleString('es-AR'))}</strong> · CRM <strong>v${backup.appVersion}</strong> · Formato <strong>v${backup.version}</strong></p>` : '';
+    const records = counts ? table(['Datos','Registros'],Object.entries(BACKUP_COLLECTIONS).map(([name,label])=>`<tr><td>${label}</td><td>${counts[name]}</td></tr>`).join('')) : '';
+    const original = blocked ? null : localStorage.getItem(key);
+    modal('Vista previa de restauración',`
+      <p>Archivo <strong>${esc(file.name)}</strong></p>
+      <dl><dt>Empresa de origen</dt><dd>${source?.name ?? 'Sin identificar'}</dd>
+      <dt>Empresa de destino</dt><dd>${esc(target)}</dd></dl>
+      ${metadata}${records}
+      ${blocked ? `<p class="notice">${esc(blocked)}</p>` : `
+        <p class="notice">Se reemplazarán todos los datos de ${esc(target)}. Antes se guardará una copia recuperable de los datos actuales en este navegador.</p>
+        <div class="form-actions"><button id="cancel-restore">Cancelar</button>
+        <button id="confirm-restore" class="primary">Confirmar reemplazo</button></div>`}`);
+    if (blocked) return;
+    $('#cancel-restore').onclick = close;
+    const confirmButton = $('#confirm-restore');
+    confirmButton.onclick = async () => {
+      confirmButton.disabled = true;
+      try {
+        // Conservar el texto exacto incluso si el CRM no pudo leerlo.
+        const raw = original ?? JSON.stringify(db);
+        const createdAt = new Date().toISOString();
+        const company = destination.id;
+        const checksum = await sha256([company,createdAt,raw]);
+        if (!confirmButton.isConnected || !$('#modal').open) return;
+        replaceFromBackup(backup,destination,key,original,{company,createdAt,raw,checksum});
+      } catch (error) {
+        if (!confirmButton.isConnected || !$('#modal').open) return;
+        close();
+        render();
+        alert(`Restauración cancelada. No se reemplazaron los datos. ${error.message}`);
+        return;
+      }
+      $('#storage-warning').hidden = true;
+      close();
+      render();
+      toast('Respaldo restaurado. Se guardó la copia previa.');
+    };
+  } catch (error) {
+    if (key===KEY && input.isConnected) alert(`No se pudo verificar el respaldo. ${error.message}`);
+  } finally {
+    input.value = '';
+    input.disabled = false;
+  }
+}
+function renderRecoveryCopies() {
+  const prefix = recoveryPrefix(KEY);
+  const copies = [];
+  try {
+    for (let index=0; index<localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (key?.startsWith(prefix)) copies.push(key);
+    }
+  } catch { return; }
+  if (!copies.length) return;
+  const panel = $('#recovery-copies');
+  panel.hidden = false;
+  panel.innerHTML = `<label for="recovery-copy">Copias previas de esta empresa</label>
+    <select id="recovery-copy">${copies.sort().reverse().map(key=>{
+      const stamp = key.slice(prefix.length,prefix.length+24);
+      return `<option value="${esc(key)}">${esc(new Date(stamp).toLocaleString('es-AR'))}</option>`;
+    }).join('')}</select><button id="download-recovery">Descargar copia previa</button>`;
+  $('#download-recovery').onclick = async () => {
+    const key = KEY;
+    try {
+      const {company,createdAt,raw,checksum} = JSON.parse(localStorage.getItem($('#recovery-copy').value));
+      if (company!==BACKUP_COMPANIES[companyId].id || typeof raw!=='string') throw Error('No se pudo leer la copia previa.');
+      if (checksum!==await sha256([company,createdAt,raw])) throw Error('La huella de integridad de la copia previa no coincide.');
+      if (KEY!==key) return;
+      let data;
+      try { data = JSON.parse(raw); validateBackup(data); }
+      catch {
+        download(`copia-previa-original-${createdAt.slice(0,10)}.txt`,raw,'text/plain');
+        return;
+      }
+      const backup = await makeBackup(data,company,createdAt);
+      if (KEY===key) download(`copia-previa-${createdAt.slice(0,10)}.json`,JSON.stringify(backup,null,2),'application/json');
+    } catch (error) { alert(error.message); }
+  };
+}
 function renderData(root) {
   root.innerHTML=`<div class="notice">Los datos se guardan solo en este navegador, no en la nube. Borrar sus datos elimina la información de la app. Descargá un respaldo seguido y guardalo en Archivos.</div><div class="grid"><section class="panel"><h2>Importar desde Excel</h2><p>Productos con código, descripción y precio. Clientes con teléfono, dirección, descuento y saldo inicial. Sin stock.</p><div class="field"><label for="import-type">¿Qué vas a importar?</label><select id="import-type"><option value="products">Productos</option><option value="clients">Clientes</option></select></div><label class="file-button">Elegir Excel o CSV<input id="import-file" type="file" accept=".xlsx,.xls,.csv"></label><p class="help">Elegí una hoja y asociá sus columnas antes de confirmar. Los productos se actualizan por código. Los clientes se actualizan por nombre exacto, sin distinguir mayúsculas; usá nombres únicos.</p><button id="template">Descargar plantilla CSV</button><p class="help">Excel (.xlsx/.xls) requiere conexión para cargar el lector. CSV funciona sin esa biblioteca.</p></section><section class="panel"><h2>Respaldo completo</h2><p>Incluye clientes, descuentos, productos, pedidos y pagos.</p><div class="stack"><button id="backup" class="primary">Descargar respaldo (.json)</button><label class="file-button">Restaurar respaldo<input id="restore" type="file" accept=".json"></label></div><p class="help">Restaurar reemplaza todos los datos actuales, con confirmación previa.</p></section></div>`;
-  $('#backup').onclick=()=>download(`ferreteria-respaldo-${date()}.json`,JSON.stringify(db,null,2),'application/json');
+  $('#backup').onclick = async () => {
+    const key = KEY;
+    try {
+      if (storageBlocked) throw Error('Los datos de esta empresa no se pudieron leer.');
+      const raw = localStorage.getItem(key);
+      const backup = await makeBackup(raw===null ? db : JSON.parse(raw),BACKUP_COMPANIES[companyId].id);
+      if (KEY===key) download(`ferreteria-respaldo-${backup.company}-${date()}.json`,JSON.stringify(backup,null,2),'application/json');
+    } catch (error) { alert(`No se pudo generar el respaldo. ${error.message}`); }
+  };
+  $('#restore').closest('.stack').insertAdjacentHTML('afterend','<div id="recovery-copies" class="field" hidden></div>');
+  renderRecoveryCopies();
   $('#backup').insertAdjacentHTML('beforebegin','<p class="help">El respaldo también incluye facturas y recibos. Los PDF, las importaciones y los respaldos se pueden generar sin conexión una vez preparada la app. Para enviar por WhatsApp o correo necesitás conexión.</p>');
   $('#content').querySelectorAll('.help').forEach(p=>{if(p.textContent.includes('lector. CSV funciona'))p.textContent='Excel y CSV funcionan sin internet cuando la app indica «Lista para usar sin conexión».';});
   $('#template').onclick=()=>{const products=$('#import-type').value==='products';download(products?'plantilla-productos.csv':'plantilla-clientes.csv','\uFEFF'+(products?'codigo;descripcion;precio\r\nTOR001;Tornillo 6 mm;150,50\r\n':'nombre;cuit;zona;email;telefono;direccion;descuento;saldo\r\nCliente ejemplo;;Centro;cliente@ejemplo.com;1123456789;Calle 123;10;0\r\n'),'text/csv;charset=utf-8');};
   $('#import-file').onchange=async e=>{const file=e.target.files[0];if(!file)return;const type=$('#import-type').value;try{if(/\.csv$/i.test(file.name)){const text=await file.text();mapImport(type,parseCSV(text));}else{if(!globalThis.XLSX)throw Error('No se cargó el lector local de Excel. Conectate y prepará la app para uso sin conexión, o usá CSV.');const book=XLSX.read(await file.arrayBuffer(),{type:'array'});chooseSheet(type,book);}}catch(err){alert(`No se pudo abrir el archivo: ${err.message}`);}finally{e.target.value='';}};
-  $('#restore').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{const next=JSON.parse(await file.text());validateBackup(next);next.invoices ??= [];if(!confirm(`Se reemplazarán TODOS los datos de esta empresa por ${next.clients.length} clientes, ${next.products.length} productos, ${next.orders.length} pedidos, ${next.invoices.length} facturas y ${next.payments.length} pagos. ¿Continuar?`))return;const blocked=storageBlocked;storageBlocked=false;if(persist(next)){$('#storage-warning').hidden=true;render();toast('Respaldo restaurado');}else storageBlocked=blocked;}catch(err){alert(`Respaldo no válido: ${err.message}`);}finally{e.target.value='';}};
+  $('#restore').onchange = e => previewRestore(e.target);
 }
 function parseCSV(text) {
   text=text.replace(/^\uFEFF/,'');const first=text.split(/\r?\n/)[0];const delimiter=(first.match(/;/g)||[]).length>(first.match(/,/g)||[]).length?';':',';const rows=[];let row=[],cell='',quoted=false;
