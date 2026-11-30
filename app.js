@@ -10,7 +10,7 @@ const BACKUP_COMPANIES = {
   '2': {id:'dimafe', name:'Dimafe'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '42';
+const CRM_VERSION = '43';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -24,6 +24,24 @@ const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const uid = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const date = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 const prettyDate = d => new Date(`${d}T12:00:00`).toLocaleDateString('es-AR');
+const DAY_MS = 86400000;
+const LAST_INVOICE_DAY = '9999-12-31';
+const MAX_PAYMENT_TERM_DAYS = (Date.parse(LAST_INVOICE_DAY)-Date.parse('0001-01-01'))/DAY_MS;
+function validPaymentTerm(days) {
+  return Number.isInteger(days) && days>=0 && days<=MAX_PAYMENT_TERM_DAYS;
+}
+function invoiceDay(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value<'0001-01-01') return NaN;
+  const day=Date.parse(value);
+  return Number.isFinite(day) && new Date(day).toISOString().slice(0,10)===value ? day : NaN;
+}
+function suggestedInvoiceDue(issued,days) {
+  const due=invoiceDay(issued)+days*DAY_MS;
+  return Number.isFinite(due) && due<=Date.parse(LAST_INVOICE_DAY) ? new Date(due).toISOString().slice(0,10) : '';
+}
+function paymentTermLabel(days) {
+  return days===undefined ? 'Sin definir' : days===0 ? 'Contado' : `${days} ${days===1?'día':'días'}`;
+}
 let db = {clients:[],products:[],orders:[],payments:[],invoices:[]};
 let view = 'panel';
 let storageBlocked = false;
@@ -67,7 +85,7 @@ function clientSearch(c) {return `${c.name} ${c.phone} ${c.email||''} ${c.cuit||
 function balance(id) { return round((client(id)?.opening || 0) + db.invoices.filter(i => i.clientId === id).reduce((s,i) => s+i.amount,0) - activePayments(id).reduce((s,p) => s+p.amount,0)); }
 function daysOverdue(due,today=date()) {
   // Días calendario: UTC evita diferencias por horario de verano.
-  return Math.round((Date.parse(`${today}T00:00:00Z`)-Date.parse(`${due}T00:00:00Z`))/86400000);
+  return Math.round((Date.parse(`${today}T00:00:00Z`)-Date.parse(`${due}T00:00:00Z`))/DAY_MS);
 }
 function zoneDebts() {
   const zones=new Map();
@@ -159,7 +177,25 @@ function editClient(id) {
   const c = client(id) || {name:'',phone:'',address:'',discount:0,opening:0,notes:'',followup:''};
   modal(id?'Editar cliente':'Nuevo cliente',`<form id="client-form"><div class="form-grid">${field('Nombre *','name',c.name,'text','required maxlength="150"')}${field('CUIT (opcional)','cuit',formatCuit(c.cuit),'text','inputmode="numeric" maxlength="13" placeholder="20-12345678-6"')}${field('Zona','zone',c.zone||'','text','maxlength="100" placeholder="Ej.: Norte, Centro, Ruta 8"')}${field('Teléfono','phone',c.phone,'tel')}${field('Dirección','address',c.address)}${field('Dirección de entrega','delivery-address',c.deliveryAddress || '', 'text', 'maxlength="250" placeholder="Si coincide, dejala vacía"')}${field('Transporte habitual','transport',c.transport || '', 'text', 'maxlength="150"')}${field('Descuento personal (%)','discount',c.discount,'number','required min="0" max="100" step="0.01"')}${field('Saldo inicial ($)','opening',c.opening,'number','required step="0.01"')}${field('Recordatorio de seguimiento','followup',c.followup,'date')}</div><div class="field"><label for="notes">Notas</label><textarea id="notes" name="notes">${esc(c.notes)}</textarea></div><p class="help">CUIT: 11 dígitos, con o sin guiones. El saldo inicial es la deuda anterior a usar esta app; un valor negativo representa saldo a favor. El descuento solo afecta pedidos nuevos.</p><div class="form-actions"><button class="primary">Guardar cliente</button></div></form>`);
   $('#client-form .form-grid').insertAdjacentHTML('beforeend',field('Email (opcional)','email',c.email||'','email','maxlength="254" autocomplete="email" placeholder="cliente@ejemplo.com"'));
-  $('#client-form').onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); const record = {id:id||uid(),name:f.get('name').trim(),cuit:cuitDigits(f.get('cuit')),zone:f.get('zone').trim(),email:f.get('email').trim(),phone:f.get('phone').trim(),address:f.get('address').trim(),deliveryAddress:f.get('delivery-address').trim(),transport:f.get('transport').trim(),discount:Number(f.get('discount')),opening:round(Number(f.get('opening'))),notes:f.get('notes').trim(),followup:f.get('followup')}; if (!record.name) return;if(!validCuit(record.cuit))return alert('El CUIT debe tener 11 dígitos, o quedar vacío.');if(!validEmail(record.email))return alert('Revisá el email, por ejemplo cliente@empresa.com, o dejalo vacío.'); if(commit(n=> {const i=n.clients.findIndex(x=>x.id===id); if(i<0)n.clients.push(record);else n.clients[i]=record;})) {close();render();toast('Cliente guardado');} };
+  $('#client-form .form-grid').insertAdjacentHTML('beforeend',field('Plazo de pago (días corridos)','payment-term',c.paymentTermDays,'number',`min="0" max="${MAX_PAYMENT_TERM_DAYS}" step="1" aria-describedby="payment-term-help"`));
+  $('#client-form .form-grid').insertAdjacentHTML('afterend','<p class="help" id="payment-term-help">0 días indica contado. Dejalo vacío para cargar el vencimiento manualmente.</p>');
+  $('#client-form').onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const record = {id:id||uid(),name:f.get('name').trim(),cuit:cuitDigits(f.get('cuit')),zone:f.get('zone').trim(),email:f.get('email').trim(),phone:f.get('phone').trim(),address:f.get('address').trim(),deliveryAddress:f.get('delivery-address').trim(),transport:f.get('transport').trim(),discount:Number(f.get('discount')),opening:round(Number(f.get('opening'))),notes:f.get('notes').trim(),followup:f.get('followup')};
+    const term=f.get('payment-term');
+    if (term!=='') {
+      const days=Number(term);
+      if (!validPaymentTerm(days)) return alert('Ingresá un plazo válido en días enteros, desde 0, o dejalo vacío.');
+      record.paymentTermDays=days;
+    }
+    if (!record.name) return;
+    if (!validCuit(record.cuit)) return alert('El CUIT debe tener 11 dígitos, o quedar vacío.');
+    if (!validEmail(record.email)) return alert('Revisá el email, por ejemplo cliente@empresa.com, o dejalo vacío.');
+    if (commit(n=>{const i=n.clients.findIndex(x=>x.id===id);if(i<0)n.clients.push(record);else n.clients[i]=record;})) {
+      close();render();toast('Cliente guardado');
+    }
+  };
 }
 function deleteClient(id) {
   const customer = client(id);
@@ -196,6 +232,7 @@ function showClient(id) {
   modal(c.name,`<div class="actions"><span class="badge">Descuento: ${c.discount}%</span><button data-edit-client="${esc(id)}">Editar cliente</button><button class="primary" data-payment="${esc(id)}">Registrar pago</button></div><p>${esc(c.phone)}${c.address?` · ${esc(c.address)}`:''}</p><p class="muted">${esc(c.notes)}</p>${c.followup?`<p class="notice">Seguimiento: ${prettyDate(c.followup)}</p>`:''}<small>SALDO ACTUAL · positivo: debe / negativo: a favor</small><div class="balance">${money(balance(id))}</div>${table(['Fecha','Movimiento','Importe'],`<tr><td>—</td><td>Saldo inicial</td><td>${money(c.opening)}</td></tr>`+movements.map(m=>`<tr><td>${prettyDate(m.date)}</td><td>${esc(m.detail)}</td><td>${money(m.amount)}</td></tr>`).join(''))}`);
   $('#modal-body .actions').insertAdjacentHTML('beforeend',`<button data-statement="${esc(id)}">Estado de cuenta PDF</button>`);
   $('#modal-body .actions').insertAdjacentHTML('beforeend','<button id="client-card-pdf">Imprimir ficha del cliente</button>');
+  $('#modal-body .actions').insertAdjacentHTML('afterend',`<p>Plazo de pago: ${paymentTermLabel(c.paymentTermDays)}</p>`);
   $('#client-card-pdf').onclick = async () => {
     try {
       const JsPDF = await loadPdfLibrary();
@@ -208,7 +245,7 @@ function showClient(id) {
         ['Nombre', c.name], ['CUIT', c.cuit && formatCuit(c.cuit)],
         ['Teléfono', c.phone], ['Email', c.email], ['Zona', c.zone],
         ['Dirección', c.address], ['Dirección de entrega', c.deliveryAddress || c.address],
-        ['Transporte habitual', c.transport]
+        ['Transporte habitual', c.transport], ['Plazo de pago', paymentTermLabel(c.paymentTermDays)]
       ];
       for (const [label, value] of fields) {
         if (!value) continue;
@@ -359,8 +396,53 @@ function editInvoice(id) {
   if(!db.clients.length)return toast('Primero cargá un cliente.');
   const invoice=db.invoices.find(i=>i.id===id)||{clientId:'',number:'',date:date(),due:date(),amount:'',notes:''};
   modal(id?'Editar control de factura':'Cargar factura ya emitida',`<form id="invoice-form"><p class="help">Solo registra una factura existente. No emite comprobantes fiscales ni convierte pedidos en facturas.</p><div class="field"><label for="invoice-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="invoice-client" required><option value="">Seleccionar…</option>${db.clients.map(c=>`<option value="${esc(c.id)}" ${c.id===invoice.clientId?'selected':''}>${esc(c.name)}</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div><div class="form-grid">${field('Número de factura','invoice-number',invoice.number,'text','required maxlength="80"')}${field('Importe total ($)','invoice-amount',invoice.amount,'number','required min="0.01" step="0.01"')}${field('Fecha de emisión','invoice-date',invoice.date,'date','required')}${field('Vencimiento','invoice-due',invoice.due,'date','required')}</div>${field('Notas','invoice-notes',invoice.notes)}<div class="form-actions"><button class="primary">Guardar factura</button></div></form>`);
-  bindClientFinder($('#invoice-client'));
-  $('#invoice-form').onsubmit=e=>{e.preventDefault();const record={id:id||uid(),clientId:$('#invoice-client').value,number:$('#invoice-number').value.trim(),amount:round(Number($('#invoice-amount').value)),date:$('#invoice-date').value,due:$('#invoice-due').value,notes:$('#invoice-notes').value.trim()};if(!record.number||!client(record.clientId)||!Number.isFinite(record.amount)||record.amount<=0)return alert('Revisá el cliente, el número y el importe.');if(record.due<record.date)return alert('El vencimiento no puede ser anterior a la emisión.');if(db.invoices.some(i=>i.id!==id&&i.clientId===record.clientId&&i.number.toLowerCase()===record.number.toLowerCase()))return alert('Ese cliente ya tiene cargado ese número de factura.');if(commit(n=>{const index=n.invoices.findIndex(i=>i.id===id);if(index<0)n.invoices.push(record);else n.invoices[index]=record;})){close();view='cuentas';render();toast('Factura registrada para control de cobro');}};
+  const select=$('#invoice-client'), issued=$('#invoice-date'), due=$('#invoice-due');
+  const form=$('#invoice-form'), companyKey=KEY;
+  bindClientFinder(select);
+  if (!id) {
+    due.closest('.field').insertAdjacentHTML('beforeend','<p class="help" id="invoice-due-help" aria-live="polite"></p>');
+    due.setAttribute('aria-describedby','invoice-due-help');
+    const help=$('#invoice-due-help');
+    let previousClient=select.value, editedDue=false;
+    const updateDue=()=>{
+      const days=client(select.value)?.paymentTermDays;
+      if (days===undefined) {
+        help.textContent='Podés ingresar el vencimiento manualmente.';
+        if (!editedDue) due.value=invoice.due;
+        return;
+      }
+      const suggestion=suggestedInvoiceDue(issued.value,days);
+      if (!editedDue) due.value=suggestion;
+      help.textContent=suggestion
+        ? `Plazo del cliente: ${paymentTermLabel(days)}. Podés editar el vencimiento.`
+        : 'Ingresá una fecha de emisión válida o elegí el vencimiento manualmente si el plazo excede el calendario.';
+    };
+    select.onchange=()=>{
+      if (select.value!==previousClient) {
+        previousClient=select.value;
+        editedDue=false;
+        updateDue();
+      }
+    };
+    issued.oninput=updateDue;
+    due.oninput=()=>{editedDue=true;};
+    updateDue();
+  }
+  form.onsubmit=e=>{
+    e.preventDefault();
+    if (KEY!==companyKey) return;
+    const record={id:id||uid(),clientId:select.value,number:$('#invoice-number').value.trim(),amount:round(Number($('#invoice-amount').value)),date:issued.value,due:due.value,notes:$('#invoice-notes').value.trim()};
+    if(!record.number||!client(record.clientId)||!Number.isFinite(record.amount)||record.amount<=0)return alert('Revisá el cliente, el número y el importe.');
+    if ((!id || record.date!==invoice.date || record.due!==invoice.due) &&
+        (!Number.isFinite(invoiceDay(record.date)) || !Number.isFinite(invoiceDay(record.due)))) {
+      return alert('Ingresá fechas de emisión y vencimiento válidas.');
+    }
+    if(record.due<record.date)return alert('El vencimiento no puede ser anterior a la emisión.');
+    if(db.invoices.some(i=>i.id!==id&&i.clientId===record.clientId&&i.number.toLowerCase()===record.number.toLowerCase()))return alert('Ese cliente ya tiene cargado ese número de factura.');
+    if(commit(n=>{const index=n.invoices.findIndex(i=>i.id===id);if(index<0)n.invoices.push(record);else n.invoices[index]=record;})){
+      close();view='cuentas';render();toast('Factura registrada para control de cobro');
+    }
+  };
 }
 function chooseAccountPayment() {
   if(!db.clients.length)return toast('Primero cargá un cliente.');
@@ -1021,6 +1103,7 @@ function validateBackup(data) {
   for(const c of data.clients)if(!text(c.name)||!c.name.trim()||!['phone','address','notes','followup'].every(k=>text(c[k]))||!finite(c.discount)||c.discount<0||c.discount>100||!finite(c.opening))fail();
   for(const c of data.clients)if((c.cuit!==undefined&&(!text(c.cuit)||!validCuit(c.cuit)))||(c.zone!==undefined&&(!text(c.zone)||c.zone.length>100)))fail();
   for(const c of data.clients)if(c.email!==undefined&&(!text(c.email)||!validEmail(c.email)))fail();
+  for(const c of data.clients)if(c.paymentTermDays!==undefined&&!validPaymentTerm(c.paymentTermDays))fail();
   const optionalText = (value, limit) => value === undefined || (text(value) && value.length <= limit);
   for (const record of [...data.clients, ...data.orders]) {
     if (!optionalText(record.deliveryAddress, 250) || !optionalText(record.transport, 150)) fail();
