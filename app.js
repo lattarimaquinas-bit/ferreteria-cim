@@ -13,7 +13,7 @@ const BACKUP_COMPANIES = {
   '2': {id:'dimafe', name:'Dimafe'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '45';
+const CRM_VERSION = '46';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -295,7 +295,7 @@ function chooseStatementPeriod(id) {
 function accountStatement(id, from, through) {
   const customer=client(id);if(!customer)return null;
   const invoices=db.invoices.filter(i=>i.clientId===id),payments=activePayments(id);
-  const items=[...invoices.map(i=>({date:i.date,detail:`Factura ${i.number} - vence ${prettyDate(i.due)}`,debit:i.amount,credit:0,priority:0})),...payments.map(p=>({date:p.date,detail:`Pago${p.receipt?` / Recibo #${p.receipt.number}`:''}${paymentDetail(p)?` - ${paymentDetail(p)}`:''}`,debit:0,credit:p.amount,priority:1}))].sort((a,b)=>a.date.localeCompare(b.date)||a.priority-b.priority);
+  const items=[...invoices.map(i=>({date:i.date,detail:`Factura ${i.number} - vence ${prettyDate(i.due)}`,debit:i.amount,credit:0,priority:0})),...payments.map(p=>({date:p.date,detail:`Pago${p.receipt?` / Recibo #${p.receipt.number}`:''}${paymentDetail(p)?` - ${paymentDetail(p)}`:''}`,debit:0,credit:p.amount,priority:1,paymentId:p.id}))].sort((a,b)=>a.date.localeCompare(b.date)||a.priority-b.priority);
   let opening = customer.opening;
   const periodItems = [];
   for (const item of items) {
@@ -837,7 +837,7 @@ function presentPdf(doc,filename,title) {
   const file=new File([blob],filename,{type:'application/pdf'});
   if(navigator.canShare?.({files:[file]})){$('#share-order-pdf').hidden=false;$('#share-order-pdf').onclick=()=>navigator.share({files:[file],title}).catch(error=>{if(error.name!=='AbortError')alert('No se pudo compartir. Usá Abrir PDF o Guardar PDF.');});}
 }
-function buildReceiptPdf(payment, customer, company, JsPDF, logo, issuer = []) {
+function buildReceiptPdf(payment, customer, company, JsPDF, logo, issuer = [], statement = null) {
   const doc = new JsPDF({unit:'mm', format:'a4'}), r = payment.receipt;
   const left = 15, right = 195, width = right-left, bottom = 272;
   const ink = [29,33,39], muted = [82,94,108], green = [19,111,56], red = [156,31,33];
@@ -898,25 +898,46 @@ function buildReceiptPdf(payment, customer, company, JsPDF, logo, issuer = []) {
   line(`Fecha de emisión: ${issueDate(r?.issuedAt ?? new Date())}   |   Cantidad de pagos: 1`,{bold:true});
   y += 5;
 
-  const columns = [15,24,27,38,44,32];
-  const labels = ['Pago','Fecha del pago','Método','Referencia','Facturas cubiertas','Importe'];
-  const tableHeading = () => {
+  const tableHeading = (labels, columns, numericFrom) => {
     doc.setFillColor(...ink);
     doc.rect(left,y,width,8,'F');
     style(8,true,[255,255,255]);
     let x = left;
     labels.forEach((label,i) => {
-      const amount = i===labels.length-1;
-      doc.text(label,amount ? right-2 : x+2,y+5,{align:amount ? 'right' : 'left'});
+      const amount = i>=numericFrom;
+      doc.text(label,amount ? x+columns[i]-2 : x+2,y+5,{align:amount ? 'right' : 'left'});
       x += columns[i];
     });
     y += 8;
   };
+  const tableRow = (wrapped, labels, columns, numericFrom) => {
+    const lines = Math.max(...wrapped.map(parts => parts.length));
+    let offset = 0;
+    while (offset<lines) {
+      if (y+9>bottom) { newPage(); tableHeading(labels,columns,numericFrom); }
+      const count = Math.min(lines-offset,Math.floor((bottom-y-4)/4));
+      style(9);
+      let x = left;
+      wrapped.forEach((parts,j) => {
+        const alignRight = j>=numericFrom;
+        parts.slice(offset,offset+count).forEach((part,k) => {
+          doc.text(part,alignRight ? x+columns[j]-2 : x+2,y+5+k*4,{align:alignRight ? 'right' : 'left'});
+        });
+        x += columns[j];
+      });
+      y += count*4+4;
+      doc.setDrawColor(218,224,230);
+      doc.line(left,y,right,y);
+      offset += count;
+    }
+  };
+  const columns = [15,24,27,38,44,32];
+  const labels = ['Pago','Fecha del pago','Método','Referencia','Facturas cubiertas','Importe'];
   const applications = r?.applications ?? [];
   const invoices = applications.filter(application => application.type==='invoice').map(application => application.number);
   const tenders = r?.tenders?.length ? r.tenders : [{method:'Sin detalle', amount:payment.amount}];
   if (y+17 > bottom) newPage();
-  tableHeading();
+  tableHeading(labels,columns,5);
   tenders.forEach((tender,i) => {
     const reference = [tender.reference,tender.bank,tender.due && `Vence ${prettyDate(tender.due)}`].filter(Boolean).join('\n');
     const cells = [
@@ -943,25 +964,7 @@ function buildReceiptPdf(payment, customer, company, JsPDF, logo, issuer = []) {
       });
       wrapped[4] = [...invoiceLines,current];
     }
-    const lines = Math.max(...wrapped.map(parts => parts.length));
-    let offset = 0;
-    while (offset<lines) {
-      if (y+9>bottom) { newPage(); tableHeading(); }
-      const count = Math.min(lines-offset,Math.floor((bottom-y-4)/4));
-      style(9);
-      let x = left;
-      wrapped.forEach((parts,j) => {
-        const alignRight = j===columns.length-1;
-        parts.slice(offset,offset+count).forEach((part,k) => {
-          doc.text(part,alignRight ? right-2 : x+2,y+5+k*4,{align:alignRight ? 'right' : 'left'});
-        });
-        x += columns[j];
-      });
-      y += count*4+4;
-      doc.setDrawColor(218,224,230);
-      doc.line(left,y,right,y);
-      offset += count;
-    }
+    tableRow(wrapped,labels,columns,5);
   });
 
   if (y+(r?.balanceAfter<0 ? 31 : 13)>bottom) newPage();
@@ -997,6 +1000,39 @@ function buildReceiptPdf(payment, customer, company, JsPDF, logo, issuer = []) {
     line('Pago anterior a la función de recibos. No se dispone de los saldos históricos.',{color:muted});
   }
   if (payment.id) line(`ID de pago: ${payment.id}`,{size:8,color:muted});
+  if (statement) {
+    const movements = statement.rows.slice(1);
+    const accountLabels = ['Fecha','Movimiento','Importe','Saldo'];
+    const accountColumns = [24,92,32,32];
+    if (y+32 > bottom) newPage();
+    y += 4;
+    line(`Movimientos de la cuenta corriente (${movements.length})`,{size:12,bold:true});
+    line(`Estado de cuenta al generar esta copia: ${issueDate(statement.generatedAt)}`,{size:8,color:muted});
+    y += 2;
+    tableHeading(accountLabels,accountColumns,2);
+    for (const movement of statement.rows) {
+      const isCurrent = movement.paymentId === payment.id && movement.paymentId !== undefined;
+      const amount = movement.date
+        ? (movement.credit ? `- ${money(movement.credit)}` : `+ ${money(movement.debit)}`)
+        : '-';
+      const cells = [
+        movement.date ? prettyDate(movement.date) : '-',
+        isCurrent ? `${movement.detail} (este recibo)` : movement.detail,
+        amount,
+        money(movement.balance),
+      ];
+      style(9);
+      tableRow(cells.map((value,j) => doc.splitTextToSize(text(value),accountColumns[j]-4)),accountLabels,accountColumns,2);
+    }
+    if (y+28 > bottom) newPage();
+    y += 3;
+    const invoiceCount = movements.filter(movement => movement.priority===0).length;
+    line(`Total facturado (${invoiceCount}): ${money(statement.invoiceTotal)}`,{bold:true});
+    line(`Total cobrado (${movements.length-invoiceCount}): ${money(statement.paymentTotal)}`,{bold:true});
+    const balanceLabel = statement.balance<0 ? 'Saldo a favor actual'
+      : statement.balance>0 ? 'Saldo pendiente actual' : 'Saldo actual';
+    line(`${balanceLabel}: ${money(Math.abs(statement.balance))}`,{size:11,bold:true,color:statement.balance<0 ? green : ink});
+  }
   const pages = doc.getNumberOfPages();
   for (let i=1;i<=pages;i++) {
     doc.setPage(i);
@@ -1012,7 +1048,8 @@ async function downloadReceiptPdf(id,button) {
   const snapshot=structuredClone(payment),customer=structuredClone(client(payment.clientId)||{}),company=payment.receipt?.companyName||companyNames[companyId];
   const issuerId=companyId;
   const original=button?.textContent;if(button){button.disabled=true;button.textContent='Preparando…';}
-  try{const [JsPDF,logo]=await Promise.all([loadPdfLibrary(),loadCompanyLogo(issuerId).catch(()=>null)]);const doc=buildReceiptPdf(snapshot,customer,company,JsPDF,logo,RECEIPT_ISSUERS[issuerId]);const safeCompany=company.replace(/[^a-zA-Z0-9_-]/g,'-');presentPdf(doc,`${safeCompany}-recibo-${snapshot.receipt?.number||snapshot.id}.pdf`,'Recibo de cuenta corriente');}
+  try{const statement=accountStatement(payment.clientId);
+    const [JsPDF,logo]=await Promise.all([loadPdfLibrary(),loadCompanyLogo(issuerId).catch(()=>null)]);const doc=buildReceiptPdf(snapshot,customer,company,JsPDF,logo,RECEIPT_ISSUERS[issuerId],statement);const safeCompany=company.replace(/[^a-zA-Z0-9_-]/g,'-');presentPdf(doc,`${safeCompany}-recibo-${snapshot.receipt?.number||snapshot.id}.pdf`,'Recibo de cuenta corriente');}
   catch(error){alert(`No se pudo generar el recibo. ${error.message}`);}
   finally{if(button){button.disabled=false;button.textContent=original;}}
 }
