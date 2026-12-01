@@ -27,10 +27,10 @@ const payment = {
   },
 };
 const logos = {1:'bonfigli-oscuro.png',2:'dimafer-oscuro.png'};
-const render = (p, company, index, expected, absent=[]) => {
+const render = (p, company, index, expected, absent=[], statement) => {
   const logo = index ? new Uint8Array(fs.readFileSync(path.join(__dirname,'../logos',logos[index]))) : undefined;
   const snapshot = JSON.stringify(p);
-  const doc = buildReceiptPdf(p,customer,company,jsPDF,logo,RECEIPT_ISSUERS[index]);
+  const doc = buildReceiptPdf(p,customer,company,jsPDF,logo,RECEIPT_ISSUERS[index],statement);
   assert.equal(JSON.stringify(p),snapshot);
   const pdf = doc.output();
   for (const value of expected) assert.ok(pdf.includes(value),value);
@@ -52,3 +52,31 @@ large.receipt.applications = Array.from({length:50},(_,i)=>({type:'invoice',numb
 large.receipt.balanceBefore = large.amount;
 large.receipt.balanceAfter = 0;
 assert.ok(render(large,'Dimafe',2,['REF-050','FACTURA-DE-PRUEBA-050','5.000,00'])>1);
+
+const clientId = 'cliente-sintetico';
+const detailedPayment = {...dimafe, clientId};
+const data = {
+  clients:[{...customer,id:clientId,opening:100}],
+  invoices:[{id:'i1',clientId,number:'FC-201',date:'2026-11-01',due:'2026-11-30',amount:1600.25}],
+  payments:[
+    {id:'p1',clientId,date:'2026-11-10',amount:100,note:'COBRO-ANTERIOR'},
+    detailedPayment,
+    {id:'p2',clientId,date:'2026-11-15',amount:50,note:'COBRO-POSTERIOR'},
+    {id:'p3',clientId,date:'2026-11-15',amount:999,note:'ANULADO-DE-PRUEBA',voidedAt:'2026-11-16T00:00:00Z'},
+  ],
+};
+const readFunction = name => app.match(new RegExp('^function '+name+'\\([^]*?^}', 'm'))[0];
+const accountSource = source + '\n'
+  + ['activePayments','invoiceBalances','accountStatement'].map(readFunction).join('\n') + '\n'
+  + ['client','paymentDetail'].map(name=>app.match(new RegExp('^function '+name+'\\(.*$', 'm'))[0]).join('\n') + '\n'
+  + app.match(/^const round = .*$/m)[0] + '\naccountStatement(clientId)';
+const statement = vm.runInNewContext(accountSource,{
+  db:data,clientId,structuredClone,companyId:'2',companyNames:{2:'Dimafe'},date:()=> '2026-12-01',
+});
+assert.equal(statement.balance,50);
+assert.equal(statement.paymentTotal,1650.25);
+assert.equal(statement.invoiceTotal,1600.25);
+assert.equal(statement.rows.find(row=>row.paymentId===detailedPayment.id).balance,100);
+render(detailedPayment,'Dimafe',2,[
+  'COBRO-ANTERIOR','COBRO-POSTERIOR','este recibo','1.650,25','Saldo pendiente actual: $ 50,00','Saldo restante: $ 100,00',
+],['ANULADO-DE-PRUEBA'],statement);
