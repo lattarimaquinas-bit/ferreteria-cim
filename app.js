@@ -4,13 +4,16 @@ const COMPANY_LOGOS = {
   '1': 'logos/bonfigli-oscuro.png',
   '2': 'logos/dimafer-oscuro.png',
 };
+const RECEIPT_ISSUERS = {
+  '1': ['Lattari Antonio Osvaldo','CUIT 20-16690464-2','Iguazú 450, Rosario','lattari.maquinas@gmail.com','341-3293217'],
+};
 let companyNames = {'1':'Bonfigli','2':'Dimafe'};
 const BACKUP_COMPANIES = {
   '1': {id:'bonfigli', name:'Bonfigli'},
   '2': {id:'dimafe', name:'Dimafe'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '44';
+const CRM_VERSION = '45';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -834,56 +837,182 @@ function presentPdf(doc,filename,title) {
   const file=new File([blob],filename,{type:'application/pdf'});
   if(navigator.canShare?.({files:[file]})){$('#share-order-pdf').hidden=false;$('#share-order-pdf').onclick=()=>navigator.share({files:[file],title}).catch(error=>{if(error.name!=='AbortError')alert('No se pudo compartir. Usá Abrir PDF o Guardar PDF.');});}
 }
-function buildReceiptPdf(payment,customer,company,JsPDF) {
-  const doc=new JsPDF({unit:'mm',format:'a4'}),r=payment.receipt;
-  const text=value=>String(value??'').replace(/[\u00a0\u202f]/g,' ').replace(/\u2212/g,'-');let y=20;
-  const write=(value,size=11,bold=false)=>{
-    doc.setFont('helvetica',bold?'bold':'normal');doc.setFontSize(size);
-    for(const line of doc.splitTextToSize(text(value),180)){if(y>267){doc.addPage();y=20;}doc.text(line,15,y);y+=size*.5+2;}
+function buildReceiptPdf(payment, customer, company, JsPDF, logo, issuer = []) {
+  const doc = new JsPDF({unit:'mm', format:'a4'}), r = payment.receipt;
+  const left = 15, right = 195, width = right-left, bottom = 272;
+  const ink = [29,33,39], muted = [82,94,108], green = [19,111,56], red = [156,31,33];
+  const text = value => String(value??'').replace(/[\u00a0\u202f]/g,' ').replace(/\u2212/g,'-');
+  const issueDate = value => new Date(value).toLocaleDateString('es-AR', {
+    timeZone:'America/Argentina/Buenos_Aires', day:'2-digit', month:'2-digit', year:'numeric',
+  });
+  const title = r ? `Recibo de cobro N° ${r.number}` : 'Constancia de pago registrado';
+  const customerName = r?.clientName || customer.name || 'Cliente';
+  let y = 16;
+  const style = (size, bold = false, color = ink) => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(size);
+    doc.setTextColor(...color);
   };
-  const title=(payment.voidedAt?'ANULADO - ':'')+(r?`RECIBO DE PAGO N° ${r.number}`:'CONSTANCIA DE PAGO REGISTRADO');
-  doc.setProperties({title:`${company} - ${title}`,author:company,subject:'Cuenta corriente - comprobante no fiscal'});
-  write(company,20,true);write(title,15,true);write(`Fecha del pago: ${prettyDate(payment.date)}`);
-  if(payment.voidedAt)write(`PAGO ANULADO el ${new Date(payment.voidedAt).toLocaleString('es-AR')}. Este documento NO acredita un pago vigente.`,12,true);
-  write(`Cliente: ${r?.clientName||customer.name||'Cliente'}`,12,true);
-  const customerCuit=r?r.clientCuit:customer.cuit,customerZone=r?r.clientZone:customer.zone;
-  if(customerCuit)write(`CUIT: ${formatCuit(customerCuit)}`);if(customerZone)write(`Zona: ${customerZone}`);
-  const customerEmail=r?r.clientEmail:customer.email;if(customerEmail)write(`Email: ${customerEmail}`);
-  const phone=r?r.clientPhone:customer.phone,address=r?r.clientAddress:customer.address;
-  if(phone)write(`Teléfono: ${phone}`);if(address)write(`Dirección: ${address}`);y+=5;
-  write(`Importe recibido: ${money(payment.amount)}`,15,true);
-  if(r?.tenders?.length){
-    y+=4;write('MEDIOS DE PAGO RECIBIDOS',12,true);
-    r.tenders.forEach((t,i)=>{write(`${i+1}. ${t.method}: ${money(t.amount)}`,11,true);if(t.reference)write(`Número / referencia: ${t.reference}`,10);if(t.bank)write(`Banco: ${t.bank}`,10);if(t.due)write(`Vencimiento: ${prettyDate(t.due)}`,10);});
-    write(`TOTAL RECIBIDO: ${money(payment.amount)}`,12,true);
-  }
-  if(payment.note)write(`Detalle / medio de pago: ${payment.note}`);
-  if(r?.applications?.length){
-    y+=5;write('DETALLE DE APLICACIÓN DEL PAGO',12,true);
-    for(const application of r.applications){
-      if(application.type==='invoice'){
-        write(`Factura ${application.number}`,11,true);
-        write(`Total factura: ${money(application.invoiceAmount)} | Aplicado en este pago: ${money(application.amount)}`,10);
-        write(`Pendiente de esta factura después del pago: ${money(application.pendingAfter)}`,10);
-      }else write(`${application.number}: ${money(application.amount)}`,10);
-      y+=2;
+  const newPage = () => {
+    doc.addPage();
+    y = 16;
+    style(11,true,payment.voidedAt ? red : ink);
+    doc.text(payment.voidedAt ? `ANULADO - ${title}` : title,left,y);
+    y += 8;
+  };
+  const line = (value, {size=9, bold=false, color=ink} = {}) => {
+    const advance = size*.42+1;
+    style(size,bold,color);
+    for (const part of doc.splitTextToSize(text(value),width)) {
+      if (y+advance > bottom) newPage();
+      style(size,bold,color);
+      doc.text(part,left,y+advance-1.4);
+      y += advance;
     }
-    write(`Total aplicado: ${money(r.applications.reduce((sum,a)=>sum+a.amount,0))}`,11,true);
+  };
+  doc.setProperties({title:`${company} - ${payment.voidedAt ? 'ANULADO - ' : ''}${title}`,author:company,subject:'Cuenta corriente - comprobante no fiscal'});
+  if (logo) {
+    const dimensions = doc.getImageProperties(logo);
+    const scale = Math.min(46/dimensions.width, 15/dimensions.height);
+    doc.addImage(logo,'PNG',left,y,dimensions.width*scale,dimensions.height*scale);
+    y += dimensions.height*scale+3;
   }
-  y+=6;
-  if(r){write(`Saldo anterior: ${money(r.balanceBefore)}`,12);write(`Pago recibido: - ${money(payment.amount)}`,12);write(`Saldo restante: ${money(r.balanceAfter)}`,14,true);write('Saldo positivo: pendiente de cobro. Saldo negativo: a favor del cliente.',9);write('Saldos al momento de registrar el pago; no cambian al cargar movimientos posteriores.',9);}
-  else write('Pago anterior a la función de recibos. No se dispone de los saldos históricos al registrarlo; esta copia acredita únicamente el pago registrado.',10);
-  write('Pago a cuenta corriente. No emite una factura ni modifica pedidos.',10);
-  if(r)write(`Registrado: ${new Date(r.issuedAt).toLocaleString('es-AR')}`,9);
-  write(`Referencia de pago: ${payment.id}`,8);
-  const count=doc.getNumberOfPages();for(let i=1;i<=count;i++){doc.setPage(i);doc.setFontSize(8);doc.setFont('helvetica','normal');doc.text(payment.voidedAt?'ANULADO - Este documento no acredita un pago vigente.':'Comprobante interno de pago. No válido como factura fiscal. Importes en pesos argentinos.',15,281);doc.text(`${i} / ${count}`,195,288,{align:'right'});}
+  line(company,{size:16,bold:true});
+  issuer.forEach(value => line(value,{color:muted}));
+  y += 5;
+  line(title,{size:19,bold:true});
+  if (payment.voidedAt) line(`ANULADO el ${issueDate(payment.voidedAt)}. Este documento no acredita un pago vigente.`,{size:11,bold:true,color:red});
+  y += 3;
+  line(customerName,{size:12,bold:true});
+  const details = [
+    ['Domicilio',r ? r.clientAddress : customer.address],
+    ['Teléfono',r ? r.clientPhone : customer.phone],
+    ['Zona',r?.clientZone ?? customer.zone],
+    ['CUIT',r ? r.clientCuit : customer.cuit],
+    ['Email',r ? r.clientEmail : customer.email],
+  ];
+  for (const [label,value] of details) {
+    if (value) line(`${label}: ${label==='CUIT' ? formatCuit(value) : value}`,{color:muted});
+  }
+  y += 3;
+  line(`Fecha de emisión: ${issueDate(r?.issuedAt ?? new Date())}   |   Cantidad de pagos: 1`,{bold:true});
+  y += 5;
+
+  const columns = [15,24,27,38,44,32];
+  const labels = ['Pago','Fecha del pago','Método','Referencia','Facturas cubiertas','Importe'];
+  const tableHeading = () => {
+    doc.setFillColor(...ink);
+    doc.rect(left,y,width,8,'F');
+    style(8,true,[255,255,255]);
+    let x = left;
+    labels.forEach((label,i) => {
+      const amount = i===labels.length-1;
+      doc.text(label,amount ? right-2 : x+2,y+5,{align:amount ? 'right' : 'left'});
+      x += columns[i];
+    });
+    y += 8;
+  };
+  const applications = r?.applications ?? [];
+  const invoices = applications.filter(application => application.type==='invoice').map(application => application.number);
+  const tenders = r?.tenders?.length ? r.tenders : [{method:'Sin detalle', amount:payment.amount}];
+  if (y+17 > bottom) newPage();
+  tableHeading();
+  tenders.forEach((tender,i) => {
+    const reference = [tender.reference,tender.bank,tender.due && `Vence ${prettyDate(tender.due)}`].filter(Boolean).join('\n');
+    const cells = [
+      i===0 ? (r ? `N° ${r.number}` : 'Sin N°') : '',
+      i===0 ? prettyDate(payment.date) : '',
+      tender.method, reference || '-',
+      i===0 ? (invoices.join(', ') || '-') : '',
+      money(tender.amount),
+    ];
+    style(9);
+    const wrapped = cells.map((value,j) => doc.splitTextToSize(text(value),columns[j]-4));
+    if (i===0 && invoices.length) {
+      const invoiceLines = [];
+      let current = '';
+      invoices.forEach((number,j) => {
+        const entry = text(number)+(j<invoices.length-1 ? ',' : '');
+        if (current && doc.getTextWidth(`${current} ${entry}`)>columns[4]-4) {
+          invoiceLines.push(current);
+          current = '';
+        }
+        const parts = doc.splitTextToSize(current ? `${current} ${entry}` : entry,columns[4]-4);
+        invoiceLines.push(...parts.slice(0,-1));
+        current = parts.at(-1);
+      });
+      wrapped[4] = [...invoiceLines,current];
+    }
+    const lines = Math.max(...wrapped.map(parts => parts.length));
+    let offset = 0;
+    while (offset<lines) {
+      if (y+9>bottom) { newPage(); tableHeading(); }
+      const count = Math.min(lines-offset,Math.floor((bottom-y-4)/4));
+      style(9);
+      let x = left;
+      wrapped.forEach((parts,j) => {
+        const alignRight = j===columns.length-1;
+        parts.slice(offset,offset+count).forEach((part,k) => {
+          doc.text(part,alignRight ? right-2 : x+2,y+5+k*4,{align:alignRight ? 'right' : 'left'});
+        });
+        x += columns[j];
+      });
+      y += count*4+4;
+      doc.setDrawColor(218,224,230);
+      doc.line(left,y,right,y);
+      offset += count;
+    }
+  });
+
+  if (y+(r?.balanceAfter<0 ? 31 : 13)>bottom) newPage();
+  style(12,true);
+  doc.text('Total recibido',left+2,y+7);
+  doc.text(text(money(payment.amount)),right-2,y+7,{align:'right'});
+  y += 13;
+  if (r?.balanceAfter<0) {
+    doc.setFillColor(...green);
+    doc.rect(right-94,y,94,15,'F');
+    style(9,true,[255,255,255]);
+    doc.text('Saldo a favor del cliente',right-91,y+5.5);
+    doc.text(text(money(-r.balanceAfter)),right-3,y+11.5,{align:'right'});
+    y += 18;
+  }
+  if (payment.note) line(`Detalle del pago: ${payment.note}`,{color:muted});
+  if (applications.length) {
+    if (y+17>bottom) newPage();
+    line('Aplicación del pago',{bold:true});
+    for (const application of applications) {
+      const detail = application.type==='invoice'
+        ? `Factura ${application.number} | Total ${money(application.invoiceAmount)} | Aplicado ${money(application.amount)} | Pendiente ${money(application.pendingAfter)}`
+        : `${application.number}: ${money(application.amount)}`;
+      line(detail,{color:muted});
+    }
+    line(`Total aplicado: ${money(applications.reduce((sum,a)=>sum+a.amount,0))}`,{bold:true});
+  }
+  y += 3;
+  if (r) {
+    line(`Saldo anterior: ${money(r.balanceBefore)}   |   Saldo restante: ${money(r.balanceAfter)}`,{bold:true});
+    line('Saldos al registrar el pago. Saldo positivo: pendiente de cobro. Saldo negativo: a favor del cliente.',{size:8,color:muted});
+  } else {
+    line('Pago anterior a la función de recibos. No se dispone de los saldos históricos.',{color:muted});
+  }
+  if (payment.id) line(`ID de pago: ${payment.id}`,{size:8,color:muted});
+  const pages = doc.getNumberOfPages();
+  for (let i=1;i<=pages;i++) {
+    doc.setPage(i);
+    style(8,false,payment.voidedAt ? red : muted);
+    doc.text(payment.voidedAt ? 'ANULADO - Este documento no acredita un pago vigente.'
+      : 'Comprobante interno de pago. No válido como factura fiscal. Importes en pesos argentinos.',left,283);
+    doc.text(`${i} / ${pages}`,right,288,{align:'right'});
+  }
   return doc;
 }
 async function downloadReceiptPdf(id,button) {
   const payment=db.payments.find(p=>p.id===id);if(!payment)return;
   const snapshot=structuredClone(payment),customer=structuredClone(client(payment.clientId)||{}),company=payment.receipt?.companyName||companyNames[companyId];
+  const issuerId=companyId;
   const original=button?.textContent;if(button){button.disabled=true;button.textContent='Preparando…';}
-  try{const JsPDF=await loadPdfLibrary();const doc=buildReceiptPdf(snapshot,customer,company,JsPDF);const safeCompany=company.replace(/[^a-zA-Z0-9_-]/g,'-');presentPdf(doc,`${safeCompany}-recibo-${snapshot.receipt?.number||snapshot.id}.pdf`,'Recibo de cuenta corriente');}
+  try{const [JsPDF,logo]=await Promise.all([loadPdfLibrary(),loadCompanyLogo(issuerId).catch(()=>null)]);const doc=buildReceiptPdf(snapshot,customer,company,JsPDF,logo,RECEIPT_ISSUERS[issuerId]);const safeCompany=company.replace(/[^a-zA-Z0-9_-]/g,'-');presentPdf(doc,`${safeCompany}-recibo-${snapshot.receipt?.number||snapshot.id}.pdf`,'Recibo de cuenta corriente');}
   catch(error){alert(`No se pudo generar el recibo. ${error.message}`);}
   finally{if(button){button.disabled=false;button.textContent=original;}}
 }
