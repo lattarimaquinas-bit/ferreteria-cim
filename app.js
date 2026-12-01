@@ -10,7 +10,7 @@ const BACKUP_COMPANIES = {
   '2': {id:'dimafe', name:'Dimafe'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '43';
+const CRM_VERSION = '44';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -395,10 +395,11 @@ function renderAccounts(root) {
 function editInvoice(id) {
   if(!db.clients.length)return toast('Primero cargá un cliente.');
   const invoice=db.invoices.find(i=>i.id===id)||{clientId:'',number:'',date:date(),due:date(),amount:'',notes:''};
-  modal(id?'Editar control de factura':'Cargar factura ya emitida',`<form id="invoice-form"><p class="help">Solo registra una factura existente. No emite comprobantes fiscales ni convierte pedidos en facturas.</p><div class="field"><label for="invoice-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="invoice-client" required><option value="">Seleccionar…</option>${db.clients.map(c=>`<option value="${esc(c.id)}" ${c.id===invoice.clientId?'selected':''}>${esc(c.name)}</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div><div class="form-grid">${field('Número de factura','invoice-number',invoice.number,'text','required maxlength="80"')}${field('Importe total ($)','invoice-amount',invoice.amount,'number','required min="0.01" step="0.01"')}${field('Fecha de emisión','invoice-date',invoice.date,'date','required')}${field('Vencimiento','invoice-due',invoice.due,'date','required')}</div>${field('Notas','invoice-notes',invoice.notes)}<div class="form-actions"><button class="primary">Guardar factura</button></div></form>`);
+  modal(id?'Editar control de factura':'Cargar factura ya emitida',`<form id="invoice-form"><p class="help">Solo registra una factura existente. No emite comprobantes fiscales ni convierte pedidos en facturas.</p><div class="field"><label for="invoice-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="invoice-client" required><option value="">Seleccionar…</option>${db.clients.map(c=>`<option value="${esc(c.id)}" ${c.id===invoice.clientId?'selected':''}>${esc(c.name)}</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div><div class="form-grid">${field('Número de factura','invoice-number',invoice.number,'text','required maxlength="80"')}${field('Importe total ($)','invoice-amount',invoice.amount,'number','required min="0.01" step="0.01"')}${field('Fecha de emisión','invoice-date',invoice.date,'date','required')}${field('Vencimiento','invoice-due',invoice.due,'date','required')}</div>${field('Notas','invoice-notes',invoice.notes)}<div class="form-actions"><button class="primary">Guardar factura</button>${id?'<button type="button" id="delete-invoice">Eliminar registro</button>':''}</div></form>`);
   const select=$('#invoice-client'), issued=$('#invoice-date'), due=$('#invoice-due');
   const form=$('#invoice-form'), companyKey=KEY;
   bindClientFinder(select);
+  if (id) $('#delete-invoice').onclick=()=>deleteInvoice(id,companyKey);
   if (!id) {
     due.closest('.field').insertAdjacentHTML('beforeend','<p class="help" id="invoice-due-help" aria-live="polite"></p>');
     due.setAttribute('aria-describedby','invoice-due-help');
@@ -443,6 +444,21 @@ function editInvoice(id) {
       close();view='cuentas';render();toast('Factura registrada para control de cobro');
     }
   };
+}
+function deleteInvoice(id,companyKey) {
+  if (KEY!==companyKey) return;
+  const invoice=db.invoices.find(i=>i.id===id);
+  if (!invoice) return;
+  const linkedReceipt=activePayments(invoice.clientId).some(payment=>
+    payment.receipt?.applications?.some(application=>application.type==='invoice'&&application.invoiceId===id)
+  );
+  if (linkedReceipt) return alert('Esta factura figura en un recibo activo. Revisá ese recibo antes de eliminar el registro.');
+  if (!window.confirm(`¿Eliminar del CRM la factura ${invoice.number} de ${client(invoice.clientId)?.name || 'este cliente'} por ${money(invoice.amount)}? El saldo se recalculará. Esta acción no se puede deshacer.`)) return;
+  if (commit(next=>{next.invoices=next.invoices.filter(i=>i.id!==id);})) {
+    close();
+    render();
+    toast('Registro de factura eliminado');
+  }
 }
 function chooseAccountPayment() {
   if(!db.clients.length)return toast('Primero cargá un cliente.');
