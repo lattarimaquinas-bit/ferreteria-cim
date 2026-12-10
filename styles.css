@@ -21,3 +21,31 @@
 }
 
 .badge.invoice-due-today{background:#fef3c7;color:#854d0e;font-weight:700}.badge.invoice-current{background:#fef3c7;color:#854d0e;font-weight:700}
+
+
+/* Listado de facturas pendientes: usar el cuerpo de la página para que el
+   listado no se corte en una sola página por estar dentro de un diálogo. */
+.invoice-controls{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.invoice-controls .field{margin:0}
+.pending-invoice-report .report-amount{text-align:right}
+.pending-invoice-report .report-summary{margin:0 0 12px}
+#pending-invoice-paper{display:none}
+@page pending-invoice-a4{size:A4 portrait;margin:12mm}
+@media print{
+  body:has(#modal[open] .pending-invoice-report){background:white}
+  body:has(#modal[open] .pending-invoice-report) :is(#toast,#modal){display:none}
+  body:has(#modal[open] .pending-invoice-report) #pending-invoice-paper{display:block;color:black;page:pending-invoice-a4}
+  #pending-invoice-paper h2{margin:0 0 8px}
+  #pending-invoice-paper .table-wrap{overflow:visible}
+  #pending-invoice-paper table{table-layout:fixed;white-space:normal;font-size:10pt;line-height:1.25}
+  #pending-invoice-paper thead{display:table-header-group}
+  #pending-invoice-paper tr{break-inside:avoid;page-break-inside:avoid}
+  #pending-invoice-paper th,#pending-invoice-paper td{padding:5px 4px;color:black}
+  #pending-invoice-paper th:nth-child(1){width:28%}
+  #pending-invoice-paper th:nth-child(2){width:19%}
+  #pending-invoice-paper th:nth-child(3){width:12%}
+  #pending-invoice-paper th:nth-child(4){width:13%}
+  #pending-invoice-paper th:nth-child(n+5){width:14%;text-align:right}
+  #pending-invoice-paper td:first-child,#pending-invoice-paper td:nth-child(2){overflow-wrap:anywhere}
+  #pending-invoice-paper .report-amount{white-space:nowrap}
+}
