@@ -390,30 +390,48 @@ function companyPendingInvoices() {
       .map(invoice=>({...invoice,customerName:customer.name})))
     .sort((a,b)=>a.due.localeCompare(b.due)||a.customerName.localeCompare(b.customerName,'es')||a.number.localeCompare(b.number,'es',{numeric:true}));
 }
-function printPendingInvoices() {
+async function printPendingInvoices() {
   if(storageBlocked)return toast('No se pudieron leer las facturas de esta empresa.');
   const invoices=companyPendingInvoices();
   if(!invoices.length)return toast('No hay facturas pendientes en la empresa activa.');
-  const today=date();
-  const total=round(invoices.reduce((sum,invoice)=>sum+invoice.pending,0));
-  const rows=invoices.map(invoice=>{
-    const state=invoice.due<today?'Vencida':invoice.due===today?'Vence hoy':invoice.paid>0?'Pago parcial':'Por vencer';
-    return `<tr><td>${esc(invoice.customerName)}</td><td>${esc(invoice.number)}</td><td>${prettyDate(invoice.due)}</td><td>${state}</td><td class="report-amount">${money(invoice.amount)}</td><td class="report-amount">${money(invoice.pending)}</td></tr>`;
-  }).join('');
-  const report=`
-    <p class="report-summary">Al ${prettyDate(today)} · ${invoices.length} ${invoices.length===1?'factura':'facturas'} · <strong>Total pendiente: ${money(total)}</strong></p>
-    ${table(['Cliente','Factura','Vence','Estado','Importe','Pendiente'],rows)}
-    <p class="help">Solo facturas con saldo de la empresa activa. No incluye saldos iniciales ni reemplaza los comprobantes originales.</p>
-  `;
-  modal('Facturas pendientes',`<section class="pending-invoice-report">${report}
-    <div class="actions"><button type="button" class="primary" id="print-pending-again">Imprimir</button></div>
-  </section>`);
-  $('#pending-invoice-paper').innerHTML=`<h2>${esc(companyNames[companyId])} · Facturas pendientes</h2>${report}`;
-  $('#print-pending-again').onclick=()=>window.print();
-  window.print();
+  const company=companyNames[companyId], today=date();
+  try {
+    const JsPDF=await loadPdfLibrary();
+    const doc=new JsPDF({unit:'mm',format:'a4',orientation:'landscape'});
+    const columns=[['Cliente',64],['Factura',41],['Vence',30],['Estado',35],['Importe',49],['Pendiente',54]];
+    let y;
+    function heading() {
+      doc.setFont('helvetica','bold');doc.setFontSize(15);
+      doc.text(company+' - Facturas pendientes',12,16);
+      doc.setFontSize(10);
+      doc.text('Al '+prettyDate(today)+' | Facturas: '+invoices.length,12,24);
+      let x=12;
+      for(const [label,width] of columns){doc.text(label,x,34);x+=width;}
+      doc.setFont('helvetica','normal');y=42;
+    }
+    heading();
+    for(const invoice of invoices){
+      const state=invoice.due<today?'Vencida':invoice.due===today?'Vence hoy':invoice.paid>0?'Pago parcial':'Por vencer';
+      const values=[invoice.customerName,invoice.number,prettyDate(invoice.due),state,money(invoice.amount),money(invoice.pending)];
+      const cells=values.map((value,i)=>doc.splitTextToSize(String(value).replace(/[\u00a0\u202f]/g,' '),columns[i][1]-4));
+      const lines=Math.max(...cells.map(cell=>cell.length));
+      if(y+lines*5>197 && y>42){doc.addPage();heading();}
+      for(let line=0;line<lines;line++){
+        if(y>197){doc.addPage();heading();}
+        let x=12;
+        cells.forEach((cell,i)=>{if(cell[line])doc.text(cell[line],x,y);x+=columns[i][1];});
+        y+=5;
+      }
+      y+=2;
+    }
+    if(y>192){doc.addPage();heading();}
+    doc.setFont('helvetica','bold');
+    doc.text('Total pendiente: '+money(round(invoices.reduce((sum,i)=>sum+i.pending,0))),12,y+4);
+    presentPdf(doc,company+'-facturas-pendientes-'+today+'.pdf','Facturas pendientes');
+  } catch(error){alert('No se pudo generar el PDF. '+error.message);}
 }
 function renderAccounts(root) {
-  root.innerHTML=`<div class="notice"><strong>Control de facturas ya emitidas, no facturación.</strong> Los pedidos no suman deuda, incluidos los anteriores. Se conservan los saldos iniciales y pagos registrados. Los pagos se aplican primero al saldo inicial y luego a las facturas más antiguas por fecha de emisión.</div><section class="panel"><div class="toolbar"><input id="invoice-search" placeholder="Buscar factura o cliente…" aria-label="Buscar facturas"><button class="primary" data-action="invoice">+ Cargar factura</button><button data-action="account-payment">Registrar pago</button></div><div class="invoice-controls"><div class="field"><label for="invoice-filter">Mostrar</label><select id="invoice-filter"><option value="all">Todas las facturas</option><option value="pending">Pendientes</option><option value="overdue">Vencidas pendientes</option><option value="paid">Pagadas</option></select></div><button type="button" id="print-pending-invoices" aria-describedby="print-pending-scope">Imprimir todas las pendientes</button></div><p class="help" id="print-pending-scope">Imprime las facturas con saldo de la empresa activa, sin aplicar la búsqueda ni los filtros.</p><div id="invoice-results"></div></section><section class="panel" style="margin-top:20px"><h2>Saldos por cliente</h2><div id="account-balances"></div></section>`;
+  root.innerHTML=`<div class="notice"><strong>Control de facturas ya emitidas, no facturación.</strong> Los pedidos no suman deuda, incluidos los anteriores. Se conservan los saldos iniciales y pagos registrados. Los pagos se aplican primero al saldo inicial y luego a las facturas más antiguas por fecha de emisión.</div><section class="panel"><div class="toolbar"><input id="invoice-search" placeholder="Buscar factura o cliente…" aria-label="Buscar facturas"><button class="primary" data-action="invoice">+ Cargar factura</button><button data-action="account-payment">Registrar pago</button></div><div class="invoice-controls"><div class="field"><label for="invoice-filter">Mostrar</label><select id="invoice-filter"><option value="all">Todas las facturas</option><option value="pending">Pendientes</option><option value="overdue">Vencidas pendientes</option><option value="paid">Pagadas</option></select></div><button type="button" id="print-pending-invoices" aria-describedby="print-pending-scope">PDF de facturas pendientes</button></div><p class="help" id="print-pending-scope">Imprime las facturas con saldo de la empresa activa, sin aplicar la búsqueda ni los filtros.</p><div id="invoice-results"></div></section><section class="panel" style="margin-top:20px"><h2>Saldos por cliente</h2><div id="account-balances"></div></section>`;
   root.insertAdjacentHTML('beforeend','<section class="panel" style="margin-top:20px"><h2>Pagos y recibos</h2><div id="receipt-history"></div></section>');
   root.insertAdjacentHTML('afterbegin',zoneDebtPanel());
   const update=()=>{
