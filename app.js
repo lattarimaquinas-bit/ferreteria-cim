@@ -13,7 +13,7 @@ const BACKUP_COMPANIES = {
   '2': {id:'dimafe', name:'Dimafe'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '47';
+const CRM_VERSION = '49';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -390,6 +390,62 @@ function companyPendingInvoices() {
       .map(invoice=>({...invoice,customerName:customer.name})))
     .sort((a,b)=>a.due.localeCompare(b.due)||a.customerName.localeCompare(b.customerName,'es')||a.number.localeCompare(b.number,'es',{numeric:true}));
 }
+function buildPendingInvoicesPdf(invoices,company,today,JsPDF) {
+  const doc=new JsPDF({unit:'mm',format:'a4',orientation:'landscape'});
+  const columns=[['Cliente',82],['Factura',43],['Vence',26],['Estado',32],['Importe',44],['Pendiente',46]];
+  const left=12, width=columns.reduce((sum,[,w])=>sum+w,0), right=left+width;
+  // Dejar sitio para el total en la última página sin reducir la letra.
+  const bottom=189, lineHeight=4.25, rowPadding=1.15;
+  const text=value=>String(value??'').replace(/[\u00a0\u202f]/g,' ').replace(/\u2212/g,'-');
+  let y, firstRow;
+  doc.setProperties({title:`${company} - Facturas pendientes`,author:company});
+  function printLine(values,baseline) {
+    let x=left;
+    columns.forEach(([,w],i)=>{
+      if(values[i])doc.text(values[i],i>=4?x+w-2:x+2,baseline,{align:i>=4?'right':'left'});
+      x+=w;
+    });
+  }
+  function heading() {
+    doc.setFont('helvetica','bold');doc.setFontSize(15);
+    const title=doc.splitTextToSize(text(company+' - Facturas pendientes'),width);
+    doc.text(title,left,14);
+    const meta=21+(title.length-1)*6;
+    doc.setFont('helvetica','normal');doc.setFontSize(10);
+    doc.text('Al '+prettyDate(today)+' | Facturas: '+invoices.length,left,meta);
+    doc.setFillColor(232,239,235);doc.rect(left,meta+3,width,6,'F');
+    doc.setFont('helvetica','bold');
+    printLine(columns.map(([label])=>label),meta+7.2);
+    doc.setFont('helvetica','normal');y=firstRow=meta+9;
+  }
+  function nextPage(){doc.addPage();heading();}
+  heading();
+  invoices.forEach((invoice,index)=>{
+    const state=invoice.due<today?'Vencida':invoice.due===today?'Vence hoy':invoice.paid>0?'Pago parcial':'Por vencer';
+    const values=[invoice.customerName,invoice.number,prettyDate(invoice.due),state,money(invoice.amount),money(invoice.pending)];
+    const cells=values.map((value,i)=>doc.splitTextToSize(text(value),columns[i][1]-4));
+    const lines=Math.max(...cells.map(cell=>cell.length));
+    const rowHeight=lines*lineHeight+rowPadding;
+    if(y>firstRow && y+rowHeight>bottom)nextPage();
+    for(let offset=0;offset<lines;){
+      const available=Math.floor((bottom-y-rowPadding)/lineHeight);
+      if(available<1){nextPage();continue;}
+      const count=Math.min(available,lines-offset), height=count*lineHeight+rowPadding;
+      if(index%2===1){doc.setFillColor(246,248,247);doc.rect(left,y,width,height,'F');}
+      for(let line=0;line<count;line++)printLine(cells.map(cell=>cell[offset+line]),y+3.7+line*lineHeight);
+      y+=height;offset+=count;
+    }
+  });
+  doc.setDrawColor(178,195,186);doc.line(left,y+1,right,y+1);
+  doc.setFont('helvetica','bold');doc.setFontSize(11);
+  doc.text('Total pendiente: '+text(money(round(invoices.reduce((sum,i)=>sum+i.pending,0)))),right-2,y+6,{align:'right'});
+  const pages=doc.getNumberOfPages();
+  if(pages>1)for(let page=1;page<=pages;page++){
+    doc.setPage(page);doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(90);
+    doc.text(`${page} / ${pages}`,right-2,201,{align:'right'});
+  }
+  return doc;
+}
 async function printPendingInvoices() {
   if(storageBlocked)return toast('No se pudieron leer las facturas de esta empresa.');
   const invoices=companyPendingInvoices();
@@ -397,36 +453,7 @@ async function printPendingInvoices() {
   const company=companyNames[companyId], today=date();
   try {
     const JsPDF=await loadPdfLibrary();
-    const doc=new JsPDF({unit:'mm',format:'a4',orientation:'landscape'});
-    const columns=[['Cliente',64],['Factura',41],['Vence',30],['Estado',35],['Importe',49],['Pendiente',54]];
-    let y;
-    function heading() {
-      doc.setFont('helvetica','bold');doc.setFontSize(15);
-      doc.text(company+' - Facturas pendientes',12,16);
-      doc.setFontSize(10);
-      doc.text('Al '+prettyDate(today)+' | Facturas: '+invoices.length,12,24);
-      let x=12;
-      for(const [label,width] of columns){doc.text(label,x,34);x+=width;}
-      doc.setFont('helvetica','normal');y=42;
-    }
-    heading();
-    for(const invoice of invoices){
-      const state=invoice.due<today?'Vencida':invoice.due===today?'Vence hoy':invoice.paid>0?'Pago parcial':'Por vencer';
-      const values=[invoice.customerName,invoice.number,prettyDate(invoice.due),state,money(invoice.amount),money(invoice.pending)];
-      const cells=values.map((value,i)=>doc.splitTextToSize(String(value).replace(/[\u00a0\u202f]/g,' '),columns[i][1]-4));
-      const lines=Math.max(...cells.map(cell=>cell.length));
-      if(y+lines*5>197 && y>42){doc.addPage();heading();}
-      for(let line=0;line<lines;line++){
-        if(y>197){doc.addPage();heading();}
-        let x=12;
-        cells.forEach((cell,i)=>{if(cell[line])doc.text(cell[line],x,y);x+=columns[i][1];});
-        y+=5;
-      }
-      y+=2;
-    }
-    if(y>192){doc.addPage();heading();}
-    doc.setFont('helvetica','bold');
-    doc.text('Total pendiente: '+money(round(invoices.reduce((sum,i)=>sum+i.pending,0))),12,y+4);
+    const doc=buildPendingInvoicesPdf(invoices,company,today,JsPDF);
     presentPdf(doc,company+'-facturas-pendientes-'+today+'.pdf','Facturas pendientes');
   } catch(error){alert('No se pudo generar el PDF. '+error.message);}
 }

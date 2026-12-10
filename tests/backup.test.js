@@ -5,6 +5,7 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {test} = require('node:test');
 const vm = require('node:vm');
+const {jsPDF} = require('../jspdf.umd.min.js');
 
 const bonfigli = 'ferreteria-crm-v1';
 const dimafe = 'ferreteria-crm-v1-company-2';
@@ -17,7 +18,7 @@ function setup(original = JSON.stringify(empty)) {
   const warnings = [];
   const writes = [];
   const downloads = [];
-  let printCalls = 0;
+  const pdfs = [];
   const localStorage = {
     get length() { return storage.size; },
     key: index => [...storage.keys()][index],
@@ -37,11 +38,11 @@ function setup(original = JSON.stringify(empty)) {
     return nodes.get(selector);
   }
   const context = vm.createContext({
-    localStorage, window:{print(){printCalls++;}}, document:{querySelector:node,querySelectorAll:()=>[],addEventListener() {}},
+    localStorage, window:{jspdf:{jsPDF}}, document:{querySelector:node,querySelectorAll:()=>[],addEventListener() {}},
     crypto:webcrypto, TextEncoder, structuredClone, FormData:class {
       constructor(values) { this.values=values; }
       get(key) { return this.values[key] ?? ''; }
-    },setTimeout:()=>0,clearTimeout() {},downloads,
+    },setTimeout:()=>0,clearTimeout() {},downloads,pdfs,
     alert: message=>warnings.push(message),
   });
   for (const file of ['comisiones.js','app.js']) {
@@ -49,8 +50,7 @@ function setup(original = JSON.stringify(empty)) {
   }
   vm.runInContext("download = (name,raw) => downloads.push({name,raw}); view = 'datos'; render()",context);
   return {
-    storage, localStorage, node, warnings, writes, downloads,
-    get printCalls(){return printCalls;},
+    storage, localStorage, node, warnings, writes, downloads, pdfs,
     run: source => vm.runInContext(source,context),
     rename: name => { context.testName = name; vm.runInContext('companyNames[companyId] = testName',context); },
     make: (data,company='bonfigli') => vm.runInContext('makeBackup',context)(data,company),
@@ -219,7 +219,7 @@ test('exporta con el ID estable tras renombrar y permite descargar la copia prev
   assert.deepEqual(recovered.data,empty);
 });
 
-test('imprime todas las facturas con saldo de la empresa activa, sin cambiar los datos', () => {
+test('genera el PDF de todas las facturas con saldo de la empresa activa sin cambiar los datos', async () => {
   const customer = {id:'c1',name:'Alfa <Centro> & Cía',phone:'',address:'',notes:'',followup:'',opening:25,discount:0};
   const invoice = {id:'1',clientId:'c1',number:'PAGADA-1',amount:100,date:'2024-01-01',due:'2024-02-01',notes:''};
   const original = {...empty,
@@ -230,26 +230,47 @@ test('imprime todas las facturas con saldo de la empresa activa, sin cambiar los
       {id:'p2',clientId:'c2',amount:200,date:'2024-02-01',note:'',voidedAt:'2024-02-02T00:00:00Z'}],
   };
   const crm = setup(JSON.stringify(original));
-  crm.run("view='cuentas'; render()");
+  crm.run("presentPdf = (doc,name,title) => pdfs.push({doc,name,title}); view='cuentas'; render()");
   crm.node('#invoice-search').value='PAGADA';
   crm.node('#invoice-filter').value='paid';
   crm.node('#invoice-filter').onchange();
   assert.match(crm.node('#invoice-results').innerHTML,/PAGADA-1/);
-  crm.node('#print-pending-invoices').onclick();
-  assert.equal(crm.printCalls,1);
-  assert.match(crm.node('#modal-title').textContent,/Bonfigli · Facturas pendientes/);
-  const html=crm.node('#modal-body').innerHTML;
-  assert.match(html,/275,00/);
-  assert.match(html,/Alfa &lt;Centro&gt; &amp; Cía/);
-  assert.match(html,/PARCIAL-2[\s\S]*PENDIENTE-3/);
-  assert.doesNotMatch(html,/PAGADA-1|Sin facturas/);
+  await crm.node('#print-pending-invoices').onclick();
+  assert.equal(crm.pdfs.length,1);
+  const {doc,name,title} = crm.pdfs[0];
+  assert.equal(title,'Facturas pendientes');
+  assert.match(name,/^Bonfigli-facturas-pendientes-.*\.pdf$/);
+  const pdf=doc.output();
+  assert.match(pdf,/Total pendiente: \$ 275,00/);
+  assert.match(pdf,/Alfa <Centro> & Cía/);
+  assert.match(pdf,/PARCIAL-2[\s\S]*PENDIENTE-3/);
+  assert.doesNotMatch(pdf,/PAGADA-1|Sin facturas/);
   assert.deepEqual(JSON.parse(JSON.stringify(crm.run('companyPendingInvoices().map(i=>i.pending)'))),[75,200]);
   assert.deepEqual(crm.writes,[]);
 
   crm.run("close(); companyId='2'; KEY='ferreteria-crm-v1-company-2'; loadCompany(); render()");
-  crm.node('#print-pending-invoices').onclick();
-  assert.equal(crm.printCalls,1);
-  assert.equal(crm.node('#modal').open,false);
+  await crm.node('#print-pending-invoices').onclick();
+  assert.equal(crm.pdfs.length,1);
   assert.match(crm.node('#toast').textContent,/No hay facturas pendientes/);
   assert.deepEqual(crm.writes,[]);
+});
+
+test('el PDF mantiene 24 facturas legibles en una hoja y pagina listados más largos', () => {
+  const build = setup().run('buildPendingInvoicesPdf');
+  const invoices = Array.from({length:140},(_,i)=>({
+    customerName:i%7===0?'Cooperativa de Insumos y Herramientas Agrícolas del Centro y del Sur':'Casa de Herramientas Modelo del Centro',
+    number:`TEST-${1000+i}`,due:'2026-12-01',amount:123456.78,paid:1,pending:123455.78,
+  }));
+  const compact = build(invoices.slice(0,24),'Bonfigli de prueba','2026-12-10',jsPDF);
+  assert.equal(compact.getNumberOfPages(),1);
+  assert.match(compact.output(),/Total pendiente: \$ 2\.962\.938,72/);
+
+  const long = build(invoices,'Bonfigli de prueba','2026-12-10',jsPDF);
+  assert.ok(long.getNumberOfPages()>1);
+  const pdf = long.output();
+  for (const {number} of invoices) assert.equal(pdf.split(`(${number})`).length,2,number);
+  assert.equal(pdf.split('(Cliente)').length-1,long.getNumberOfPages());
+  const lastPage = long.internal.pages.at(-1).join('\n');
+  assert.match(lastPage,/TEST-1139/);
+  assert.match(lastPage,/Total pendiente: \$ 17\.283\.809,20/);
 });
