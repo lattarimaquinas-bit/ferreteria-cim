@@ -17,6 +17,7 @@ function setup(original = JSON.stringify(empty)) {
   const warnings = [];
   const writes = [];
   const downloads = [];
+  let printCalls = 0;
   const localStorage = {
     get length() { return storage.size; },
     key: index => [...storage.keys()][index],
@@ -30,13 +31,13 @@ function setup(original = JSON.stringify(empty)) {
   function node(selector) {
     if (!nodes.has(selector)) nodes.set(selector,{
       options:[],isConnected:true,innerHTML:'',value:'',open:false,
-      insertAdjacentHTML() {},setAttribute() {},querySelector:node,querySelectorAll:()=>[],closest:node,
+      insertAdjacentHTML() {},addEventListener() {},setAttribute() {},querySelector:node,querySelectorAll:()=>[],closest:node,
       showModal() { this.open = true; },close() { this.open = false; },
     });
     return nodes.get(selector);
   }
   const context = vm.createContext({
-    localStorage, window:{}, document:{querySelector:node,querySelectorAll:()=>[],addEventListener() {}},
+    localStorage, window:{print(){printCalls++;}}, document:{querySelector:node,querySelectorAll:()=>[],addEventListener() {}},
     crypto:webcrypto, TextEncoder, structuredClone, FormData:class {
       constructor(values) { this.values=values; }
       get(key) { return this.values[key] ?? ''; }
@@ -49,6 +50,7 @@ function setup(original = JSON.stringify(empty)) {
   vm.runInContext("download = (name,raw) => downloads.push({name,raw}); view = 'datos'; render()",context);
   return {
     storage, localStorage, node, warnings, writes, downloads,
+    get printCalls(){return printCalls;},
     run: source => vm.runInContext(source,context),
     rename: name => { context.testName = name; vm.runInContext('companyNames[companyId] = testName',context); },
     make: (data,company='bonfigli') => vm.runInContext('makeBackup',context)(data,company),
@@ -215,4 +217,39 @@ test('exporta con el ID estable tras renombrar y permite descargar la copia prev
   const recovered = JSON.parse(crm.downloads.at(-1).raw);
   assert.equal((await crm.inspect(recovered)).source.id,'bonfigli');
   assert.deepEqual(recovered.data,empty);
+});
+
+test('imprime todas las facturas con saldo de la empresa activa, sin cambiar los datos', () => {
+  const customer = {id:'c1',name:'Alfa <Centro> & Cía',phone:'',address:'',notes:'',followup:'',opening:25,discount:0};
+  const invoice = {id:'1',clientId:'c1',number:'PAGADA-1',amount:100,date:'2024-01-01',due:'2024-02-01',notes:''};
+  const original = {...empty,
+    clients:[customer,{...customer,id:'c2',name:'Beta',opening:0},{...customer,id:'c3',name:'Sin facturas'}],
+    invoices:[invoice,{...invoice,id:'2',number:'PARCIAL-2',date:'2024-01-02',due:'2024-02-02'},
+      {...invoice,id:'3',clientId:'c2',number:'PENDIENTE-3',amount:200,due:'2099-12-31'}],
+    payments:[{id:'p1',clientId:'c1',amount:150,date:'2024-02-01',note:''},
+      {id:'p2',clientId:'c2',amount:200,date:'2024-02-01',note:'',voidedAt:'2024-02-02T00:00:00Z'}],
+  };
+  const crm = setup(JSON.stringify(original));
+  crm.run("view='cuentas'; render()");
+  crm.node('#invoice-search').value='PAGADA';
+  crm.node('#invoice-filter').value='paid';
+  crm.node('#invoice-filter').onchange();
+  assert.match(crm.node('#invoice-results').innerHTML,/PAGADA-1/);
+  crm.node('#print-pending-invoices').onclick();
+  assert.equal(crm.printCalls,1);
+  assert.match(crm.node('#modal-title').textContent,/Bonfigli · Facturas pendientes/);
+  const html=crm.node('#modal-body').innerHTML;
+  assert.match(html,/275,00/);
+  assert.match(html,/Alfa &lt;Centro&gt; &amp; Cía/);
+  assert.match(html,/PARCIAL-2[\s\S]*PENDIENTE-3/);
+  assert.doesNotMatch(html,/PAGADA-1|Sin facturas/);
+  assert.deepEqual(JSON.parse(JSON.stringify(crm.run('companyPendingInvoices().map(i=>i.pending)'))),[75,200]);
+  assert.deepEqual(crm.writes,[]);
+
+  crm.run("close(); companyId='2'; KEY='ferreteria-crm-v1-company-2'; loadCompany(); render()");
+  crm.node('#print-pending-invoices').onclick();
+  assert.equal(crm.printCalls,1);
+  assert.equal(crm.node('#modal').open,false);
+  assert.match(crm.node('#toast').textContent,/No hay facturas pendientes/);
+  assert.deepEqual(crm.writes,[]);
 });

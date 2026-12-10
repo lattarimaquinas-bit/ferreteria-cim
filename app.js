@@ -13,7 +13,7 @@ const BACKUP_COMPANIES = {
   '2': {id:'dimafe', name:'Dimafe'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '46';
+const CRM_VERSION = '47';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -383,8 +383,37 @@ async function downloadStatementPdf(id, button, from, through) {
   catch(error){alert(`No se pudo generar el estado de cuenta. ${error.message}`);}
   finally{if(button){button.disabled=false;button.textContent=original;}}
 }
+function companyPendingInvoices() {
+  return db.clients
+    .flatMap(customer=>invoiceBalances(customer.id)
+      .filter(invoice=>invoice.pending>0)
+      .map(invoice=>({...invoice,customerName:customer.name})))
+    .sort((a,b)=>a.due.localeCompare(b.due)||a.customerName.localeCompare(b.customerName,'es')||a.number.localeCompare(b.number,'es',{numeric:true}));
+}
+function printPendingInvoices() {
+  if(storageBlocked)return toast('No se pudieron leer las facturas de esta empresa.');
+  const invoices=companyPendingInvoices();
+  if(!invoices.length)return toast('No hay facturas pendientes en la empresa activa.');
+  const today=date();
+  const total=round(invoices.reduce((sum,invoice)=>sum+invoice.pending,0));
+  const rows=invoices.map(invoice=>{
+    const state=invoice.due<today?'Vencida':invoice.due===today?'Vence hoy':invoice.paid>0?'Pago parcial':'Por vencer';
+    return `<tr><td>${esc(invoice.customerName)}</td><td>${esc(invoice.number)}</td><td>${prettyDate(invoice.due)}</td><td>${state}</td><td class="report-amount">${money(invoice.amount)}</td><td class="report-amount">${money(invoice.pending)}</td></tr>`;
+  }).join('');
+  const report=`
+    <p class="report-summary">Al ${prettyDate(today)} · ${invoices.length} ${invoices.length===1?'factura':'facturas'} · <strong>Total pendiente: ${money(total)}</strong></p>
+    ${table(['Cliente','Factura','Vence','Estado','Importe','Pendiente'],rows)}
+    <p class="help">Solo facturas con saldo de la empresa activa. No incluye saldos iniciales ni reemplaza los comprobantes originales.</p>
+  `;
+  modal('Facturas pendientes',`<section class="pending-invoice-report">${report}
+    <div class="actions"><button type="button" class="primary" id="print-pending-again">Imprimir</button></div>
+  </section>`);
+  $('#pending-invoice-paper').innerHTML=`<h2>${esc(companyNames[companyId])} · Facturas pendientes</h2>${report}`;
+  $('#print-pending-again').onclick=()=>window.print();
+  window.print();
+}
 function renderAccounts(root) {
-  root.innerHTML=`<div class="notice"><strong>Control de facturas ya emitidas, no facturación.</strong> Los pedidos no suman deuda, incluidos los anteriores. Se conservan los saldos iniciales y pagos registrados. Los pagos se aplican primero al saldo inicial y luego a las facturas más antiguas por fecha de emisión.</div><section class="panel"><div class="toolbar"><input id="invoice-search" placeholder="Buscar factura o cliente…" aria-label="Buscar facturas"><button class="primary" data-action="invoice">+ Cargar factura</button><button data-action="account-payment">Registrar pago</button></div><div class="field"><label for="invoice-filter">Mostrar</label><select id="invoice-filter"><option value="all">Todas las facturas</option><option value="pending">Pendientes</option><option value="overdue">Vencidas pendientes</option><option value="paid">Pagadas</option></select></div><div id="invoice-results"></div></section><section class="panel" style="margin-top:20px"><h2>Saldos por cliente</h2><div id="account-balances"></div></section>`;
+  root.innerHTML=`<div class="notice"><strong>Control de facturas ya emitidas, no facturación.</strong> Los pedidos no suman deuda, incluidos los anteriores. Se conservan los saldos iniciales y pagos registrados. Los pagos se aplican primero al saldo inicial y luego a las facturas más antiguas por fecha de emisión.</div><section class="panel"><div class="toolbar"><input id="invoice-search" placeholder="Buscar factura o cliente…" aria-label="Buscar facturas"><button class="primary" data-action="invoice">+ Cargar factura</button><button data-action="account-payment">Registrar pago</button></div><div class="invoice-controls"><div class="field"><label for="invoice-filter">Mostrar</label><select id="invoice-filter"><option value="all">Todas las facturas</option><option value="pending">Pendientes</option><option value="overdue">Vencidas pendientes</option><option value="paid">Pagadas</option></select></div><button type="button" id="print-pending-invoices" aria-describedby="print-pending-scope">Imprimir todas las pendientes</button></div><p class="help" id="print-pending-scope">Imprime las facturas con saldo de la empresa activa, sin aplicar la búsqueda ni los filtros.</p><div id="invoice-results"></div></section><section class="panel" style="margin-top:20px"><h2>Saldos por cliente</h2><div id="account-balances"></div></section>`;
   root.insertAdjacentHTML('beforeend','<section class="panel" style="margin-top:20px"><h2>Pagos y recibos</h2><div id="receipt-history"></div></section>');
   root.insertAdjacentHTML('afterbegin',zoneDebtPanel());
   const update=()=>{
@@ -393,7 +422,7 @@ function renderAccounts(root) {
     $('#invoice-results').innerHTML=table(invoiceHeaders,invoiceRows(invoices),'No hay facturas para mostrar. Cargá una factura ya emitida; los pedidos no se convierten en facturas.');
     $('#account-balances').innerHTML=table(['Cliente','Saldo inicial','Saldo actual',''],db.clients.filter(c=>clientSearch(c).includes(q)).map(c=>`<tr><td>${clientButton(c)}</td><td>${money(c.opening)}</td><td>${money(balance(c.id))}</td><td><button data-payment="${esc(c.id)}">Registrar pago</button></td></tr>`).join(''));
     $('#receipt-history').innerHTML=table(['Recibo / acciones','Cliente','Fecha','Importe'],paymentRows(db.payments.filter(p=>`${clientSearch(client(p.clientId))} ${p.receipt?.number||''} ${paymentDetail(p)}`.toLowerCase().includes(q)).slice().reverse()),'Todavía no hay pagos registrados.');
-  };$('#invoice-search').oninput=update;$('#invoice-filter').onchange=update;update();
+  };$('#invoice-search').oninput=update;$('#invoice-filter').onchange=update;$('#print-pending-invoices').onclick=printPendingInvoices;update();
 }
 function editInvoice(id) {
   if(!db.clients.length)return toast('Primero cargá un cliente.');
@@ -1328,6 +1357,7 @@ document.addEventListener('click',e=>{
 $('#company-select').onchange=e=>{close();companyId=e.target.value;KEY=companyId==='1'?'ferreteria-crm-v1':'ferreteria-crm-v1-company-2';savePreferences();loadCompany();render();toast(`Empresa activa: ${companyNames[companyId]}`);};
 $('#rename-company').onclick=()=>{modal('Nombre de la empresa',`<form id="company-form">${field('Nombre','company-name',companyNames[companyId],'text','required maxlength="80"')}<div class="form-actions"><button class="primary">Guardar nombre</button></div></form>`);$('#company-form').onsubmit=e=>{e.preventDefault();const name=$('#company-name').value.trim();if(!name)return;companyNames[companyId]=name;savePreferences();close();for(const option of $('#company-select').options)option.textContent=companyNames[option.value];document.title=`${name} · CRM`;render();};};
 $('#new-order').onclick=()=>newOrder();$('#close-modal').onclick=close;
+$('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#pending-invoice-paper').replaceChildren();});
 $('#today').textContent=new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
 render();
 
