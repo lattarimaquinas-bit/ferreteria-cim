@@ -33,12 +33,13 @@ function setup(original = JSON.stringify(empty)) {
     if (!nodes.has(selector)) nodes.set(selector,{
       options:[],isConnected:true,innerHTML:'',value:'',open:false,
       insertAdjacentHTML() {},addEventListener() {},setAttribute() {},querySelector:node,querySelectorAll:()=>[],closest:node,
+      focus() { this.didFocus=true; },select() { this.didSelect=true; },
       showModal() { this.open = true; },close() { this.open = false; },
     });
     return nodes.get(selector);
   }
   const context = vm.createContext({
-    localStorage, window:{jspdf:{jsPDF}}, document:{querySelector:node,querySelectorAll:()=>[],addEventListener() {}},
+    localStorage, navigator:{userAgent:'iPad',maxTouchPoints:5}, window:{jspdf:{jsPDF}}, document:{querySelector:node,querySelectorAll:()=>[],addEventListener() {},createElement:()=>({})},
     crypto:webcrypto, TextEncoder, structuredClone, FormData:class {
       constructor(values) { this.values=values; }
       get(key) { return this.values[key] ?? ''; }
@@ -383,4 +384,49 @@ test('respaldo de empresa creada manualmente se recupera como empresa separada',
   receiver.node('#company-select').onchange({target:{value:'2'}});
   await receiver.preview(backup);
   assert.match(receiver.node('#modal-body').innerHTML,/pertenece a otra empresa/);
+});
+
+test('pedidos: 5.076 productos, selector acotado y código exacto con Enter', () => {
+  const n=5076;
+  const products=Array.from({length:n},(_,i)=>({id:'sku-'+i,code:'CAB'+String(i).padStart(5,'0'),name:'Artículo '+i,price:1+i}));
+  products[n-4].code='000123';
+  products[n-3].code='DUP';
+  products[n-2].code=' dup ';
+  const buyer={id:'c1',name:'Cliente sintético',phone:'',address:'',notes:'',followup:'',opening:0,discount:0};
+  const crm=setup(JSON.stringify({...empty,products,clients:[buyer]}));
+  const enter=()=>({key:'Enter',preventDefault(){}});
+  crm.run('newOrder()');
+  const select=crm.node('#add-product');
+  const options=()=>[...select.innerHTML.matchAll(/<option /g)].length;
+  assert.equal(options(),61);
+  assert.match(crm.node('#order-product-count').textContent,/1 a 60 de 5076/);
+  crm.node('#order-products-next').onclick();
+  assert.equal(options(),61);
+  assert.match(crm.node('#order-product-count').textContent,/61 a 120 de 5076/);
+  const search=crm.node('#product-search');
+  search.value='000123';search.oninput();
+  assert.equal(options(),2);
+  assert.match(crm.node('#exact-product').textContent,/000123/);
+  assert.equal(crm.node('#order-product-pages').hidden,true);
+  search.onkeydown(enter());
+  assert.match(crm.node('#order-lines').innerHTML,/Artículo 5072/);
+  assert.equal(crm.node('[data-qty="0"]').didFocus,true);
+  assert.equal(crm.node('[data-qty="0"]').didSelect,true);
+  const qty=crm.node('[data-qty="0"]');
+  Object.assign(qty,{dataset:{qty:'0'},valueAsNumber:4,reportValidity:()=>true});
+  crm.node('#order-lines').onkeydown({...enter(),target:qty});
+  assert.equal(search.value,'');
+  assert.equal(search.didFocus,true);
+  assert.equal(options(),61);
+  assert.match(crm.node('#order-product-count').textContent,/1 a 60 de 5076/);
+  search.value='DUP';search.oninput();
+  assert.equal(options(),3);
+  assert.equal(crm.node('#exact-product').hidden,true);
+  search.onkeydown(enter());
+  assert.match(crm.warnings.at(-1),/código exacto/);
+  assert.match(crm.node('#order-lines').innerHTML,/Artículo 5072/);
+  assert.doesNotMatch(crm.node('#order-lines').innerHTML,/Artículo 5073/);
+  select.onchange({target:{value:'sku-5073'}});
+  assert.match(crm.node('#order-lines').innerHTML,/Artículo 5073/);
+  assert.equal(crm.writes.length,0);
 });

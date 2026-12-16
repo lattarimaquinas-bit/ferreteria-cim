@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '51';
+const CRM_VERSION = '52';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -747,6 +747,21 @@ function editPayment(id) {
     }
   };
 }
+const ORDER_PRODUCT_PAGE_SIZE = 60;
+function buildOrderProductLookup(products) {
+  const byCode = new Map(), byId = new Map();
+  const searchRows = products.map(product=>{
+    const normalizedCode = String(product.code).trim().toLowerCase();
+    if(normalizedCode) byCode.set(normalizedCode, byCode.has(normalizedCode) ? null : product);
+    byId.set(product.id,product);
+    return {product,text:`${product.code} ${product.name}`.toLowerCase()};
+  });
+  return {
+    exact: code=>byCode.get(code),
+    byId: id=>byId.get(id),
+    search: q=>q ? searchRows.filter(row=>row.text.includes(q)).map(row=>row.product) : products
+  };
+}
 function newOrder(id) {
   const original=id?db.orders.find(o=>o.id===id):null;if(id&&!original)return;
   if(!db.clients.length||(!original&&!db.products.length)){toast('Primero cargá al menos un cliente y un producto.');return;}
@@ -759,24 +774,43 @@ function newOrder(id) {
     (/Linux/i.test(platform || navigator.userAgent) && navigator.maxTouchPoints > 0 &&
       window.matchMedia('(any-pointer: coarse)').matches);
   const quickFormAttribute = isAndroid ? 'form="quick-order-entry"' : '';
-  modal('Nuevo pedido',`${isAndroid ? '<form id="quick-order-entry" hidden><button type="submit" formnovalidate></button></form>' : ''}<form id="order-form"><div class="form-grid"><div class="field"><label for="order-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="order-client" required><option value="">Seleccionar cliente…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.discount}% dto.</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div>${field('Fecha','order-date',date(),'date','required')}${field('Dirección de entrega','order-delivery-address','','text','maxlength="250"')}${field('Transporte del pedido','order-transport','','text','maxlength="150"')}</div><div class="field"><label for="product-search">Buscar un producto</label><input id="product-search" ${quickFormAttribute} placeholder="Código o descripción…"><button type="button" id="exact-product" hidden></button><select id="add-product" aria-label="Agregar producto"></select></div><div id="order-lines"></div><div class="order-summary" id="order-summary"></div>${field('Notas del pedido','order-notes')}<div class="form-actions"><button id="save-order" class="primary">Guardar pedido</button></div></form>`);
+  modal('Nuevo pedido',`${isAndroid ? '<form id="quick-order-entry" hidden><button type="submit" formnovalidate></button></form>' : ''}<form id="order-form"><div class="form-grid"><div class="field"><label for="order-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="order-client" required><option value="">Seleccionar cliente…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.discount}% dto.</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div>${field('Fecha','order-date',date(),'date','required')}${field('Dirección de entrega','order-delivery-address','','text','maxlength="250"')}${field('Transporte del pedido','order-transport','','text','maxlength="150"')}</div><div class="field"><label for="product-search">Buscar un producto</label><input id="product-search" ${quickFormAttribute} placeholder="Código o descripción…"><button type="button" id="exact-product" hidden></button><select id="add-product" aria-label="Agregar producto" aria-describedby="order-product-count"></select><p id="order-product-count" class="help" role="status" hidden></p><div id="order-product-pages" hidden><div class="actions"><button type="button" id="order-products-prev">Productos anteriores</button><button type="button" id="order-products-next">Ver más productos</button></div></div></div><div id="order-lines"></div><div class="order-summary" id="order-summary"></div>${field('Notas del pedido','order-notes')}<div class="form-actions"><button id="save-order" class="primary">Guardar pedido</button></div></form>`);
   const preview = $('#exact-product');
-  function exactProduct(code) {
-    if (!code) return;
-    const matches = db.products.filter(product => String(product.code).trim().toLowerCase() === code);
-    if (matches.length === 1) return matches[0];
-  }
+  const productLookup = buildOrderProductLookup(db.products);
+  const exactProduct = productLookup.exact;
   function focusQuantity(index) {
     draw();
     const quantity = $('#order-lines').querySelector('[data-qty="' + index + '"]');
     quantity.focus();
     quantity.select();
   }
-  const options=()=>{const q=$('#product-search').value.trim().toLowerCase();$('#add-product').innerHTML='<option value="">+ Elegir producto para agregar…</option>'+db.products.filter(p=>`${p.code} ${p.name}`.toLowerCase().includes(q)).map(p=>`<option value="${esc(p.id)}">${esc(p.code)} · ${esc(p.name)} · ${money(p.price)}</option>`).join('');
-    const match = exactProduct(q);
-    preview.hidden = !match;
-    preview.textContent = match ? `${match.code} · ${match.name} · ${money(match.price)}` : '';
-  };
+  const productSelect=$('#add-product'), countHint=$('#order-product-count');
+  const productPages=$('#order-product-pages'), prevProducts=$('#order-products-prev'), nextProducts=$('#order-products-next');
+  let lastProductQuery, productMatches=[], productPage=0;
+  function options() {
+    const query=$('#product-search').value.trim().toLowerCase();
+    if(query!==lastProductQuery) {
+      lastProductQuery=query;
+      productMatches=productLookup.search(query);
+      productPage=0;
+    }
+    const start=productPage*ORDER_PRODUCT_PAGE_SIZE;
+    const visible=productMatches.slice(start,start+ORDER_PRODUCT_PAGE_SIZE);
+    productSelect.innerHTML='<option value="">+ Elegir producto para agregar…</option>'+
+      visible.map(p=>`<option value="${esc(p.id)}">${esc(p.code)} · ${esc(p.name)} · ${money(p.price)}</option>`).join('');
+    const showPages=productMatches.length>ORDER_PRODUCT_PAGE_SIZE;
+    countHint.hidden=!showPages && productMatches.length!==0;
+    countHint.textContent=showPages ? `Resultados ${start+1} a ${start+visible.length} de ${productMatches.length}. También podés buscar por código.`
+      : productMatches.length ? '' : 'No hay productos que coincidan.';
+    productPages.hidden=!showPages;
+    prevProducts.disabled=productPage===0;
+    nextProducts.disabled=start+visible.length>=productMatches.length;
+    const match=exactProduct(query);
+    preview.hidden=!match;
+    preview.textContent=match ? `${match.code} · ${match.name} · ${money(match.price)}` : '';
+  }
+  prevProducts.onclick=()=>{if(productPage>0){productPage--;options();}};
+  nextProducts.onclick=()=>{if((productPage+1)*ORDER_PRODUCT_PAGE_SIZE<productMatches.length){productPage++;options();}};
   if(original){$('#modal-title').textContent=`${companyNames[companyId]} · Editar pedido #${original.number}`;$('#order-client').value=original.clientId;$('#order-date').value=original.date;$('#order-notes').value=original.notes;$('#order-form').insertAdjacentHTML('afterbegin','<p class="notice">Se conservan los precios y el descuento originales del pedido. Los productos nuevos usan el precio actual del catálogo. Si cambiás de cliente, se aplica el descuento actual del nuevo cliente. Los PDF ya enviados no se modifican: descargá una nueva copia después de guardar.</p>');}
   const orderClient = $('#order-client');
   const deliveryAddress = $('#order-delivery-address');
@@ -848,6 +882,7 @@ function newOrder(id) {
     lines[Number(quantity.dataset.qty)].qty = quantityValue(quantity);
     summary();
     search.value = '';
+    productPage = 0;
     options();
     if (isAndroid && !openKeyboard) {
       search.setAttribute('inputmode', 'none');
@@ -898,7 +933,7 @@ function newOrder(id) {
     updateDelivery();
     summary();
   };
-  $('#add-product').onchange=e=>{const p=db.products.find(p=>p.id===e.target.value);if(!p)return;const existing=lines.find(l=>l.productId===p.id);if(existing)existing.qty++;else lines.push({productId:p.id,code:p.code,name:p.name,price:p.price,qty:1});e.target.value='';focusQuantity(existing ? lines.indexOf(existing) : lines.length - 1);};
+  productSelect.onchange=e=>{const p=productLookup.byId(e.target.value);if(!p)return;const existing=lines.find(l=>l.productId===p.id);if(existing)existing.qty++;else lines.push({productId:p.id,code:p.code,name:p.name,price:p.price,qty:1});e.target.value='';focusQuantity(existing ? lines.indexOf(existing) : lines.length - 1);};
   $('#order-lines').oninput=e=>{if(e.target.dataset.qty!==undefined){e.target.setCustomValidity('');lines[Number(e.target.dataset.qty)].qty=quantityValue(e.target)||0;summary();}};
   $('#order-lines').onclick = event => {
     const next = event.target.closest('[data-next-code]');
