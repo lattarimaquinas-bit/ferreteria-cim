@@ -7,19 +7,22 @@ const COMPANY_LOGOS = {
 const RECEIPT_ISSUERS = {
   '1': ['Lattari Antonio Osvaldo','CUIT 20-16690464-2','Iguazú 450, Rosario','lattari.maquinas@gmail.com','341-3293217'],
 };
-let companyNames = {'1':'Bonfigli','2':'Dimafe'};
+let companyNames = {'1':'Bonfigli','2':'Dimafe','3':'Cabos Castelli'};
 const BACKUP_COMPANIES = {
   '1': {id:'bonfigli', name:'Bonfigli'},
   '2': {id:'dimafe', name:'Dimafe'},
+  '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '49';
+const CRM_VERSION = '50';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
 };
-try { const prefs = JSON.parse(localStorage.getItem('ferreteria-companies') || 'null'); if(prefs && ['1','2'].includes(prefs.active)) companyId=prefs.active; for(const id of ['1','2'])if(typeof prefs?.names?.[id]==='string' && prefs.names[id].trim())companyNames[id]=prefs.names[id]; } catch {}
-let KEY = companyId==='1'?'ferreteria-crm-v1':'ferreteria-crm-v1-company-2';
+const COMPANY_IDS = Object.keys(BACKUP_COMPANIES);
+const companyStorageKey = id => id==='1'?'ferreteria-crm-v1':`ferreteria-crm-v1-company-${id}`;
+try { const prefs = JSON.parse(localStorage.getItem('ferreteria-companies') || 'null'); if(prefs && COMPANY_IDS.includes(prefs.active)) companyId=prefs.active; for(const id of COMPANY_IDS)if(typeof prefs?.names?.[id]==='string' && prefs.names[id].trim())companyNames[id]=prefs.names[id]; } catch {}
+let KEY = companyStorageKey(companyId);
 const $ = (s, root = document) => root.querySelector(s);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = value => new Intl.NumberFormat('es-AR', {style:'currency',currency:'ARS'}).format(value);
@@ -54,8 +57,10 @@ function loadCompany() {
   try { const raw = localStorage.getItem(KEY); if (raw) { const data = JSON.parse(raw); validateBackup(data); data.invoices ??= []; db = data; } else if (window.INITIAL_CATALOGS?.[companyId]) { db.products=structuredClone(window.INITIAL_CATALOGS[companyId].products); localStorage.setItem(KEY,JSON.stringify(db)); } }
   catch { storageBlocked = true; $('#storage-warning').hidden = false; $('#storage-warning').textContent = 'No se pudieron leer los datos de esta empresa. Para protegerlos, no se sobrescribirá el almacenamiento. Restaurá un respaldo válido desde Datos.'; }
   const logo = $('#company-logo');
-  logo.src = COMPANY_LOGOS[companyId];
-  logo.hidden = false;
+  const logoSrc = COMPANY_LOGOS[companyId];
+  logo.hidden = !logoSrc;
+  if (logoSrc) logo.src = logoSrc;
+  else logo.removeAttribute?.('src');
   $('#company-select').value=companyId;
   for(const option of $('#company-select').options)option.textContent=companyNames[option.value];
   document.title=`${companyNames[companyId]} · CRM`;
@@ -163,6 +168,10 @@ function render() {
   }
   if (view === 'clientes') {
     root.innerHTML = `<section class="panel"><div class="toolbar"><input id="search" placeholder="Buscar nombre, teléfono, CUIT o zona…" aria-label="Buscar clientes"><button data-action="client">+ Nuevo cliente</button></div><div class="field"><label for="zone-filter">Zona</label><select id="zone-filter"><option value="">Todas las zonas</option>${[...new Set(db.clients.map(c=>c.zone||'').filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es')).map(zone=>`<option value="${esc(zone)}">${esc(zone)}</option>`).join('')}</select></div><div id="results"></div></section>`;
+    if (companyId==='3' && !db.clients.length && !storageBlocked) {
+      $('.toolbar',root).insertAdjacentHTML('beforeend','<button type="button" id="copy-dimafe-clients">Copiar clientes de Dimafe</button>');
+      $('#copy-dimafe-clients').onclick=previewDimafeClientCopy;
+    }
     const update = () => { const q = $('#search').value.toLowerCase(),zone=$('#zone-filter').value; const clients = db.clients.filter(c=>clientSearch(c).includes(q)&&(!zone||c.zone===zone)); $('#results').innerHTML = table(['Cliente','Teléfono','Descuento','Saldo',''],clients.map(c=>`<tr><td>${clientButton(c)}</td><td>${esc(c.phone || '—')}</td><td><span class="badge">${c.discount}%</span></td><td>${money(balance(c.id))}</td><td><button class="link" data-payment="${esc(c.id)}">Registrar pago</button></td></tr>`).join(''),'No hay clientes para mostrar. Podés agregar uno o importarlo desde Excel.'); }; $('#search').oninput = update;$('#zone-filter').onchange=update; update();
   }
   if (view === 'productos') {
@@ -175,6 +184,38 @@ function render() {
   if (view === 'datos') renderData(root);
   const omitted=window.INITIAL_CATALOGS?.[companyId]?.omitted;
   if(view==='productos' && omitted?.length)root.insertAdjacentHTML('afterbegin',`<details class="notice"><summary>${omitted.length} producto(s) de la lista original sin precio, no cargados</summary><ul>${omitted.map(p=>`<li>${esc(p.code)} · ${esc(p.name)}</li>`).join('')}</ul></details>`);
+}
+function previewDimafeClientCopy() {
+  if (companyId!=='3' || storageBlocked || db.clients.length) return;
+  const destinationKey = companyStorageKey('3'), sourceKey = companyStorageKey('2');
+  try {
+    const sourceRaw = localStorage.getItem(sourceKey), destinationRaw = localStorage.getItem(destinationKey);
+    if (!sourceRaw) return alert('No hay clientes de Dimafe en este dispositivo.');
+    const source = JSON.parse(sourceRaw);
+    validateBackup(source);
+    if (!source.clients.length) return alert('No hay clientes de Dimafe para copiar en este dispositivo.');
+    const destination = destinationRaw===null ? {clients:[],products:[],orders:[],payments:[],invoices:[]} : JSON.parse(destinationRaw);
+    validateBackup(destination);
+    if (destination.clients.length) return alert('Cabos Castelli ya tiene clientes. No se copió nada.');
+    const count = source.clients.length;
+    modal('Copiar clientes de Dimafe', `<p>Se copiarán <strong>${count}</strong> fichas de <strong>Dimafe</strong> a <strong>Cabos Castelli</strong>. Se conservan las de Dimafe.</p><p>Se copian nombre, datos de contacto, CUIT, zona, dirección de entrega y transporte. No se copian saldos, descuentos, plazos, notas, pedidos, facturas ni pagos.</p><div class="form-actions"><button id="cancel-client-copy">Cancelar</button><button class="primary" id="confirm-client-copy">Copiar ${count} fichas</button></div>`);
+    $('#cancel-client-copy').onclick=close;
+    $('#confirm-client-copy').onclick=()=>{
+      if (companyId!=='3' || KEY!==destinationKey || storageBlocked) return;
+      try {
+        if (localStorage.getItem(destinationKey)!==destinationRaw || localStorage.getItem(sourceKey)!==sourceRaw)
+          return alert('Cambió una de las empresas. Cerrá la ventana y volvé a revisar la copia.');
+        const allowed=['name','cuit','zone','email','phone','address','deliveryAddress','transport'];
+        const clients=source.clients.map(c=>({
+          id:uid(), ...Object.fromEntries(allowed.filter(key=>typeof c[key]==='string').map(key=>[key,c[key]])),
+          discount:0,opening:0,notes:'',followup:''
+        }));
+        const next={...destination,clients};
+        validateBackup(next);
+        if (persist(next)) { close(); render(); toast(`Se copiaron ${count} fichas de Dimafe.`); }
+      } catch { alert('No se pudieron copiar las fichas. No se modificaron las empresas.'); }
+    };
+  } catch { alert('No se pudieron verificar los datos de las empresas. No se copió nada.'); }
 }
 function editClient(id) {
   const c = client(id) || {name:'',phone:'',address:'',discount:0,opening:0,notes:'',followup:''};
@@ -810,7 +851,7 @@ function showOrder(id) {
   const o=db.orders.find(o=>o.id===id);if(!o)return;
   const customer = client(o.clientId);
   const addresses = orderAddresses(o, customer);
-  modal(`Pedido #${o.number}`,`<img class="company-logo" src="${COMPANY_LOGOS[companyId]}" alt=""><p><strong>${esc(customer?.name)}</strong> · ${prettyDate(o.date)}</p>${addresses.map(([label, value]) => `<p><strong>${label}</strong> ${esc(value)}</p>`).join('')}${o.transport ? `<p><strong>Transporte</strong> ${esc(o.transport)}</p>` : ''}${table(['Producto','Cantidad','Precio de lista','Importe'],o.lines.map(l=>`<tr><td>${esc(l.code)} · ${esc(l.name)}</td><td>${l.qty}</td><td>${money(l.price)}</td><td>${money(round(l.price*l.qty))}</td></tr>`).join(''))}<div class="order-summary"><div class="summary-row"><span>Subtotal</span><span>${money(o.subtotal)}</span></div><div class="summary-row"><span>Descuento (${o.discount}%)</span><span>− ${money(o.discountAmount)}</span></div><div class="summary-row total"><span>Total</span><span>${money(o.total)}</span></div></div><p>${esc(o.notes)}</p><div class="field"><label for="status">Estado de preparación (no indica si está pagado)</label><select id="status">${['Pendiente','Preparado','Entregado'].map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></div><div class="actions"><button id="save-status" class="primary">Guardar estado</button><button id="print-order">Imprimir / PDF</button><button type="button" id="delete-order">Borrar pedido</button></div>`);
+  modal(`Pedido #${o.number}`,`${COMPANY_LOGOS[companyId] ? `<img class="company-logo" src="${COMPANY_LOGOS[companyId]}" alt="">` : ''}<p><strong>${esc(customer?.name)}</strong> · ${prettyDate(o.date)}</p>${addresses.map(([label, value]) => `<p><strong>${label}</strong> ${esc(value)}</p>`).join('')}${o.transport ? `<p><strong>Transporte</strong> ${esc(o.transport)}</p>` : ''}${table(['Producto','Cantidad','Precio de lista','Importe'],o.lines.map(l=>`<tr><td>${esc(l.code)} · ${esc(l.name)}</td><td>${l.qty}</td><td>${money(l.price)}</td><td>${money(round(l.price*l.qty))}</td></tr>`).join(''))}<div class="order-summary"><div class="summary-row"><span>Subtotal</span><span>${money(o.subtotal)}</span></div><div class="summary-row"><span>Descuento (${o.discount}%)</span><span>− ${money(o.discountAmount)}</span></div><div class="summary-row total"><span>Total</span><span>${money(o.total)}</span></div></div><p>${esc(o.notes)}</p><div class="field"><label for="status">Estado de preparación (no indica si está pagado)</label><select id="status">${['Pendiente','Preparado','Entregado'].map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></div><div class="actions"><button id="save-status" class="primary">Guardar estado</button><button id="print-order">Imprimir / PDF</button><button type="button" id="delete-order">Borrar pedido</button></div>`);
   $('#delete-order').onclick = () => deleteOrder(id);
   $('#save-status').onclick=()=>{const status=$('#status').value;if(commit(n=>n.orders.find(x=>x.id===id).status=status)){close();render();toast('Estado actualizado');}};
   $('#print-order').insertAdjacentHTML('beforebegin',`<button class="primary" data-pdf="${esc(id)}">Descargar PDF</button>`);
@@ -831,11 +872,14 @@ function loadPdfLibrary() {
   return pdfLibrary;
 }
 async function loadCompanyLogo(id) {
-  const response = await fetch(COMPANY_LOGOS[id]);
+  const logoSrc = COMPANY_LOGOS[id];
+  if (!logoSrc) return null;
+  const response = await fetch(logoSrc);
   if (!response.ok) throw Error('No se pudo cargar el logo de la empresa.');
   return new Uint8Array(await response.arrayBuffer());
 }
 function drawPdfCompanyLogo(doc, logo) {
+  if (!logo) return 18;
   const {width, height} = doc.getImageProperties(logo);
   const logoWidth = 52;
   const logoHeight = logoWidth * height / width;
@@ -1399,7 +1443,7 @@ document.addEventListener('click',e=>{
   if(b.dataset.action==='account-payment')chooseAccountPayment();
   const action=b.dataset.action;if(action==='client')editClient();if(action==='product')editProduct();if(action==='import'){view='datos';render();}if(action==='orders'){view='pedidos';render();}
 });
-$('#company-select').onchange=e=>{close();companyId=e.target.value;KEY=companyId==='1'?'ferreteria-crm-v1':'ferreteria-crm-v1-company-2';savePreferences();loadCompany();render();toast(`Empresa activa: ${companyNames[companyId]}`);};
+$('#company-select').onchange=e=>{if(!COMPANY_IDS.includes(e.target.value))return;close();companyId=e.target.value;KEY=companyStorageKey(companyId);savePreferences();loadCompany();render();toast(`Empresa activa: ${companyNames[companyId]}`);};
 $('#rename-company').onclick=()=>{modal('Nombre de la empresa',`<form id="company-form">${field('Nombre','company-name',companyNames[companyId],'text','required maxlength="80"')}<div class="form-actions"><button class="primary">Guardar nombre</button></div></form>`);$('#company-form').onsubmit=e=>{e.preventDefault();const name=$('#company-name').value.trim();if(!name)return;companyNames[companyId]=name;savePreferences();close();for(const option of $('#company-select').options)option.textContent=companyNames[option.value];document.title=`${name} · CRM`;render();};};
 $('#new-order').onclick=()=>newOrder();$('#close-modal').onclick=close;
 $('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#pending-invoice-paper').replaceChildren();});
