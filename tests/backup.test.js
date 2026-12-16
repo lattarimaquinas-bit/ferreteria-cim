@@ -274,3 +274,61 @@ test('el PDF mantiene 24 facturas legibles en una hoja y pagina listados más la
   assert.match(lastPage,/TEST-1139/);
   assert.match(lastPage,/Total pendiente: \$ 17\.283\.809,20/);
 });
+
+test('Cabos Castelli copia solo fichas de Dimafe y conserva ambos orígenes', async () => {
+  const crm = setup();
+  const cabos = 'ferreteria-crm-v1-company-3';
+  const source = {...empty, clients:[{
+    id:'d1', name:'Prueba Dimafe', phone:'123', address:'Calle de prueba 1',
+    cuit:'', zone:'Sur', email:'test@example.com', deliveryAddress:'Depósito',
+    transport:'Transporte de prueba', notes:'Nota interna', followup:'2026-12-20',
+    opening:100, discount:8, paymentTermDays:30
+  }], products:[{id:'p1',code:'TEST',name:'No copiar',price:10}],
+  payments:[{id:'cobro',clientId:'d1',amount:10,date:'2026-12-15',note:'No copiar'}]};
+  const dimafeRaw = JSON.stringify(source), bonfigliRaw=crm.storage.get(bonfigli);
+  crm.storage.set(dimafe,dimafeRaw);
+
+  crm.run('previewDimafeClientCopy()');
+  assert.equal(crm.storage.get(cabos),undefined);
+  crm.node('#company-select').onchange({target:{value:'3'}});
+  assert.equal(crm.run('KEY'),cabos);
+  crm.run('previewDimafeClientCopy()');
+  assert.match(crm.node('#modal-body').innerHTML,/Se copiarán <strong>1<\/strong>/);
+  crm.node('#cancel-client-copy').onclick();
+  assert.equal(crm.storage.get(cabos),undefined);
+
+  crm.run('previewDimafeClientCopy()');
+  crm.storage.set(cabos, JSON.stringify({...empty,products:[{id:'cab-p',code:'CAB',name:'Existente',price:5}]}));
+  crm.node('#confirm-client-copy').onclick();
+  assert.equal(JSON.parse(crm.storage.get(cabos)).clients.length,0);
+  assert.match(crm.warnings.at(-1),/Cambió una de las empresas/);
+
+  crm.run('previewDimafeClientCopy()');
+  crm.node('#confirm-client-copy').onclick();
+  const outcome=JSON.parse(crm.storage.get(cabos));
+  const [copied] = outcome.clients;
+  assert.notEqual(copied.id,'d1');
+  const {id,...fields} = copied;
+  assert.deepEqual(fields,{
+    name:'Prueba Dimafe', cuit:'', zone:'Sur', email:'test@example.com', phone:'123',
+    address:'Calle de prueba 1', deliveryAddress:'Depósito', transport:'Transporte de prueba',
+    opening:0,discount:0,notes:'',followup:''
+  });
+  assert.equal(outcome.products[0].id,'cab-p');
+  for(const type of ['orders','payments','invoices']) assert.deepEqual(outcome[type],[]);
+  assert.equal(crm.storage.get(dimafe),dimafeRaw);
+  assert.equal(crm.storage.get(bonfigli),bonfigliRaw);
+  crm.run('previewDimafeClientCopy()');
+  crm.node('#confirm-client-copy').onclick();
+  assert.equal(JSON.parse(crm.storage.get(cabos)).clients.length,1);
+  crm.run("view='datos'; render()");
+  await crm.node('#backup').onclick();
+  const saved=JSON.parse(crm.downloads.at(-1).raw);
+  assert.equal(saved.company,'cabos-castelli');
+  assert.equal((await crm.inspect(saved)).source.name,'Cabos Castelli');
+  await crm.preview(await crm.make(source,'dimafe'));
+  assert.match(crm.node('#modal-body').innerHTML,/pertenece a otra empresa/i);
+  const logo = await crm.run("loadCompanyLogo('3')");
+  assert.equal(logo,null);
+  assert.equal(crm.run('drawPdfCompanyLogo(null,null)'),18);
+});
