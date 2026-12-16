@@ -14,14 +14,37 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '50';
+const CRM_VERSION = '51';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
 };
-const COMPANY_IDS = Object.keys(BACKUP_COMPANIES);
+const BUILT_IN_COMPANY_IDS = Object.keys(BACKUP_COMPANIES);
+const LOCAL_COMPANIES_KEY = 'ferreteria-local-companies-v1';
+const isLocalCompanyId = id => typeof id==='string' && /^local-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
+const validCompanyName = name => typeof name==='string' && name===name.trim() && name.length>0 && name.length<=80 && !/[\x00-\x1f\x7f]/.test(name);
+const companyNameKey = name => name.normalize('NFKC').toLocaleLowerCase('es').trim().replace(/\s+/g,' ');
 const companyStorageKey = id => id==='1'?'ferreteria-crm-v1':`ferreteria-crm-v1-company-${id}`;
-try { const prefs = JSON.parse(localStorage.getItem('ferreteria-companies') || 'null'); if(prefs && COMPANY_IDS.includes(prefs.active)) companyId=prefs.active; for(const id of COMPANY_IDS)if(typeof prefs?.names?.[id]==='string' && prefs.names[id].trim())companyNames[id]=prefs.names[id]; } catch {}
+function readLocalCompanies() {
+  const entries = JSON.parse(localStorage.getItem(LOCAL_COMPANIES_KEY) ?? '{}');
+  if (!entries || typeof entries!=='object' || Array.isArray(entries) ||
+      Object.entries(entries).some(([id,name])=>!isLocalCompanyId(id)||!validCompanyName(name))) throw Error('No se pudo leer la lista local de empresas.');
+  return entries;
+}
+function installLocalCompanies(entries) {
+  for(const [id,name] of Object.entries(entries)) {
+    if(!Object.hasOwn(BACKUP_COMPANIES,id)) BACKUP_COMPANIES[id]={id,name};
+    BACKUP_COMPANIES[id].name=name;
+    companyNames[id]=name;
+  }
+}
+function readCompanyPrefs() {return JSON.parse(localStorage.getItem('ferreteria-companies') || 'null');}
+try { installLocalCompanies(readLocalCompanies()); } catch {}
+try {
+  const prefs=readCompanyPrefs();
+  if (prefs && Object.hasOwn(BACKUP_COMPANIES,prefs.active)) companyId=prefs.active;
+  for(const id of BUILT_IN_COMPANY_IDS)if(validCompanyName(prefs?.names?.[id]))companyNames[id]=prefs.names[id];
+} catch {}
 let KEY = companyStorageKey(companyId);
 const $ = (s, root = document) => root.querySelector(s);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -61,12 +84,77 @@ function loadCompany() {
   logo.hidden = !logoSrc;
   if (logoSrc) logo.src = logoSrc;
   else logo.removeAttribute?.('src');
-  $('#company-select').value=companyId;
-  for(const option of $('#company-select').options)option.textContent=companyNames[option.value];
+  const select=$('#company-select');
+  select.innerHTML=Object.entries(companyNames).map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('');
+  select.value=companyId;
   document.title=`${companyNames[companyId]} · CRM`;
 }
 function savePreferences(){try{localStorage.setItem('ferreteria-companies',JSON.stringify({active:companyId,names:companyNames}));return true;}catch{toast('No se pudieron guardar las preferencias de empresas.');return false;}}
 loadCompany();
+function companyNameInUse(name,entries,exceptId) {
+  const prefs=readCompanyPrefs();
+  const same=value=>typeof value==='string' && companyNameKey(value)===companyNameKey(name);
+  return BUILT_IN_COMPANY_IDS.some(id=>id!==exceptId && (same(BACKUP_COMPANIES[id].name)||same(prefs?.names?.[id]??companyNames[id]))) ||
+    Object.entries(entries).some(([id,label])=>id!==exceptId && same(label));
+}
+function switchCompany(id) {
+  if(!Object.hasOwn(BACKUP_COMPANIES,id)) return;
+  close();companyId=id;KEY=companyStorageKey(id);savePreferences();loadCompany();render();
+  toast(`Empresa activa: ${companyNames[companyId]}`);
+}
+function registerLocalCompany(id,name,data) {
+  if(!isLocalCompanyId(id)||!validCompanyName(name)) throw Error('Ingresá un nombre válido para la empresa.');
+  const entries=readLocalCompanies(),key=companyStorageKey(id);
+  if(Object.hasOwn(entries,id)||localStorage.getItem(key)!==null) throw Error('La empresa del respaldo ya existe. Seleccionala para restaurarla allí.');
+  if(companyNameInUse(name,entries)) throw Error('Ya existe una empresa con ese nombre.');
+  let raw;
+  if(data!==undefined) {
+    validateBackup(data);
+    raw=JSON.stringify({...data,invoices:data.invoices??[]});
+    localStorage.setItem(key,raw);
+  }
+  try { localStorage.setItem(LOCAL_COMPANIES_KEY,JSON.stringify({...entries,[id]:name})); }
+  catch(error) {
+    if(raw!==undefined && localStorage.getItem(key)===raw) localStorage.removeItem(key);
+    throw error;
+  }
+  installLocalCompanies({...entries,[id]:name});
+  switchCompany(id);
+}
+function newCompany() {
+  modal('Nueva empresa',`<form id="new-company-form">
+    ${field('Nombre de la empresa','new-company-name','','text','required maxlength="80"')}
+    <p class="help">Empieza vacía y se guarda solo en este dispositivo. Las demás empresas no cambian.</p>
+    <div class="form-actions"><button type="button" id="cancel-new-company">Cancelar</button><button class="primary">Crear empresa</button></div></form>`);
+  $('#cancel-new-company').onclick=close;
+  $('#new-company-form').onsubmit=e=>{
+    e.preventDefault();
+    try { registerLocalCompany(`local-${crypto.randomUUID()}`,$('#new-company-name').value.trim()); }
+    catch(error) { alert(`No se pudo crear la empresa. ${error.message}`); }
+  };
+}
+function renameCompany() {
+  const id=companyId, before=companyNames[id];
+  modal('Nombre de la empresa',`<form id="company-form">${field('Nombre','company-name',before,'text','required maxlength="80"')}<div class="form-actions"><button class="primary">Guardar nombre</button></div></form>`);
+  $('#company-form').onsubmit=e=>{
+    e.preventDefault();if(id!==companyId)return;
+    const name=$('#company-name').value.trim();
+    try {
+      if(!validCompanyName(name)) throw Error('Ingresá un nombre válido.');
+      const entries=readLocalCompanies();
+      if(companyNameInUse(name,entries,id)) throw Error('Ya existe una empresa con ese nombre.');
+      if(isLocalCompanyId(id)) {
+        if(!Object.hasOwn(entries,id)) throw Error('No se encontró la empresa en este dispositivo.');
+        const next={...entries,[id]:name};
+        localStorage.setItem(LOCAL_COMPANIES_KEY,JSON.stringify(next));installLocalCompanies(next);
+      } else {
+        companyNames[id]=name;
+        if(!savePreferences()){companyNames[id]=before;return;}
+      }
+      close();loadCompany();render();
+    } catch(error) { alert(error.message); }
+  };
+}
 function persist(next = db) {
   if (storageBlocked) { alert('El almacenamiento está bloqueado para proteger los datos anteriores. Restaurá un respaldo válido.'); return false; }
   try { localStorage.setItem(KEY, JSON.stringify(next)); db = next; return true; }
@@ -1194,12 +1282,18 @@ async function sha256(value) {
   const digest = await crypto.subtle.digest('SHA-256',bytes);
   return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
 }
-function backupDigest({format,version,appVersion,company,createdAt,counts,data}) {
-  return sha256([format,version,appVersion,company,createdAt,counts,data]);
+function backupDigest({format,version,appVersion,company,companyName,createdAt,counts,data}) {
+  const fields=[format,version,appVersion,company,createdAt,counts,data];
+  if(isLocalCompanyId(company))fields.push(companyName);
+  return sha256(fields);
 }
 async function makeBackup(data,company,createdAt = new Date().toISOString()) {
   validateBackup(data);
   const backup = {format:'cim-crm',version:BACKUP_VERSION,appVersion:CRM_VERSION,company,createdAt,counts:backupCounts(data),data};
+  if(isLocalCompanyId(company)) {
+    if(!validCompanyName(companyNames[company])) throw Error('No se encontró el nombre de la empresa.');
+    backup.companyName=companyNames[company];
+  }
   const checksum = await backupDigest(backup);
   return {...backup,checksum};
 }
@@ -1212,7 +1306,9 @@ async function inspectBackup(raw) {
     return {counts,blocked:'El respaldo no tiene identificación interna de empresa. Su origen requiere validación independiente antes de poder restaurarlo.'};
   }
   const source = Object.values(BACKUP_COMPANIES).find(company=>company.id===backup.company);
-  if (!source) return {blocked:'El identificador de empresa del respaldo es desconocido.'};
+  const local = isLocalCompanyId(backup.company);
+  if (!source && !local) return {blocked:'El identificador de empresa del respaldo es desconocido.'};
+  if (local && !validCompanyName(backup.companyName)) throw Error('Nombre de empresa inválido en el respaldo.');
   if (backup.format!=='cim-crm' || backup.version!==BACKUP_VERSION ||
       typeof backup.appVersion!=='string' || !/^\d+$/.test(backup.appVersion)) throw Error('Formato o versión de respaldo incompatible.');
   const timestamp = new Date(backup.createdAt);
@@ -1223,7 +1319,7 @@ async function inspectBackup(raw) {
   if (!backup.counts || Object.keys(backup.counts).length!==Object.keys(counts).length ||
       Object.keys(counts).some(key=>backup.counts[key]!==counts[key])) throw Error('Los conteos del respaldo no coinciden con sus datos.');
   if (backup.checksum!==await backupDigest(backup)) throw Error('La huella de integridad del respaldo no coincide.');
-  return {source,backup,counts};
+  return {source:source ?? {id:backup.company,name:backup.companyName},backup,counts,newCompany:local&&!source};
 }
 function recoveryPrefix(key) { return `${key}:pre-restore:`; }
 function replaceFromBackup(backup,destination,key,original,copy) {
@@ -1255,10 +1351,22 @@ async function previewRestore(input) {
     const target = companyNames[companyId]===destination.name ? destination.name : `${destination.name} (${companyNames[companyId]})`;
     const metadata = backup ? `<p>Fecha <strong>${esc(new Date(backup.createdAt).toLocaleString('es-AR'))}</strong> · CRM <strong>v${backup.appVersion}</strong> · Formato <strong>v${backup.version}</strong></p>` : '';
     const records = counts ? table(['Datos','Registros'],Object.entries(BACKUP_COLLECTIONS).map(([name,label])=>`<tr><td>${label}</td><td>${counts[name]}</td></tr>`).join('')) : '';
+    if (result.newCompany) {
+      modal('Recuperar empresa desde respaldo',`<p>Archivo <strong>${esc(file.name)}</strong></p>
+        <p>Este respaldo identifica a <strong>${esc(source.name)}</strong>, que no está registrada en este dispositivo. Se creará una empresa aparte, sin reemplazar ${esc(target)} ni ninguna otra empresa.</p>${metadata}${records}
+        <div class="form-actions"><button id="cancel-restore">Cancelar</button><button class="primary" id="create-company-from-backup">Crear empresa y recuperar sus datos</button></div>`);
+      $('#cancel-restore').onclick=close;
+      $('#create-company-from-backup').onclick=()=>{
+        if(KEY!==key || !$('#modal').open)return;
+        try { registerLocalCompany(source.id,source.name,backup.data); }
+        catch(error) { alert(`No se incorporó el respaldo. ${error.message}`); }
+      };
+      return;
+    }
     const original = blocked ? null : localStorage.getItem(key);
     modal('Vista previa de restauración',`
       <p>Archivo <strong>${esc(file.name)}</strong></p>
-      <dl><dt>Empresa de origen</dt><dd>${source?.name ?? 'Sin identificar'}</dd>
+      <dl><dt>Empresa de origen</dt><dd>${esc(source?.name ?? 'Sin identificar')}</dd>
       <dt>Empresa de destino</dt><dd>${esc(target)}</dd></dl>
       ${metadata}${records}
       ${blocked ? `<p class="notice">${esc(blocked)}</p>` : `
@@ -1340,7 +1448,8 @@ function renderData(root) {
       if (storageBlocked) throw Error('Los datos de esta empresa no se pudieron leer.');
       const raw = localStorage.getItem(key);
       const backup = await makeBackup(raw===null ? db : JSON.parse(raw),BACKUP_COMPANIES[companyId].id);
-      if (KEY===key) download(`ferreteria-respaldo-${backup.company}-${date()}.json`,JSON.stringify(backup,null,2),'application/json');
+      const filename = backup.companyName ? backup.companyName.replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-|-$/g,'') || 'empresa' : backup.company;
+      if (KEY===key) download(`ferreteria-respaldo-${filename}-${date()}.json`,JSON.stringify(backup,null,2),'application/json');
     } catch (error) { alert(`No se pudo generar el respaldo. ${error.message}`); }
   };
   $('#restore').closest('.stack').insertAdjacentHTML('afterend','<div id="recovery-copies" class="field" hidden></div>');
@@ -1443,8 +1552,9 @@ document.addEventListener('click',e=>{
   if(b.dataset.action==='account-payment')chooseAccountPayment();
   const action=b.dataset.action;if(action==='client')editClient();if(action==='product')editProduct();if(action==='import'){view='datos';render();}if(action==='orders'){view='pedidos';render();}
 });
-$('#company-select').onchange=e=>{if(!COMPANY_IDS.includes(e.target.value))return;close();companyId=e.target.value;KEY=companyStorageKey(companyId);savePreferences();loadCompany();render();toast(`Empresa activa: ${companyNames[companyId]}`);};
-$('#rename-company').onclick=()=>{modal('Nombre de la empresa',`<form id="company-form">${field('Nombre','company-name',companyNames[companyId],'text','required maxlength="80"')}<div class="form-actions"><button class="primary">Guardar nombre</button></div></form>`);$('#company-form').onsubmit=e=>{e.preventDefault();const name=$('#company-name').value.trim();if(!name)return;companyNames[companyId]=name;savePreferences();close();for(const option of $('#company-select').options)option.textContent=companyNames[option.value];document.title=`${name} · CRM`;render();};};
+$('#company-select').onchange=e=>switchCompany(e.target.value);
+$('#rename-company').onclick=renameCompany;
+$('#new-company-button').onclick=newCompany;
 $('#new-order').onclick=()=>newOrder();$('#close-modal').onclick=close;
 $('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#pending-invoice-paper').replaceChildren();});
 $('#today').textContent=new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});

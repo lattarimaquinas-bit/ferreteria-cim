@@ -332,3 +332,55 @@ test('Cabos Castelli copia solo fichas de Dimafe y conserva ambos orígenes', as
   assert.equal(logo,null);
   assert.equal(crm.run('drawPdfCompanyLogo(null,null)'),18);
 });
+
+test('crea una empresa vacía desde el menú y no modifica a las tres existentes', () => {
+  const crm=setup(JSON.stringify(sample));
+  const legacyKeys=[bonfigli,dimafe,'ferreteria-crm-v1-company-3'];
+  crm.storage.set(legacyKeys[2],JSON.stringify(sample));
+  const original=legacyKeys.map(key=>crm.storage.get(key));
+  const create=name=>{
+    crm.node('#new-company-button').onclick();
+    crm.node('#new-company-name').value=name;
+    crm.node('#new-company-form').onsubmit({preventDefault(){}});
+  };
+  create('  dimafe  ');
+  assert.match(crm.warnings.at(-1),/Ya existe/);
+  assert.equal(crm.storage.get('ferreteria-local-companies-v1'),undefined);
+  create('Nueva & <Empresa>');
+  const id=crm.run('companyId'), key=crm.run('KEY');
+  assert.match(id,/^local-/);
+  assert.match(crm.node('#company-select').innerHTML,/Nueva &amp; &lt;Empresa&gt;/);
+  assert.equal(crm.run('JSON.stringify(db)'),JSON.stringify(empty));
+  crm.run("persist({...db,products:[{id:'new',name:'Nuevo',code:'NEW',price:5}]})");
+  crm.node('#rename-company').onclick();
+  crm.node('#company-name').value='Nombre actualizado';
+  crm.node('#company-form').onsubmit({preventDefault(){}});
+  assert.equal(crm.run('KEY'),key);
+  assert.equal(JSON.parse(crm.storage.get(key)).products[0].id,'new');
+  assert.equal(JSON.parse(crm.storage.get('ferreteria-local-companies-v1'))[id],'Nombre actualizado');
+  crm.node('#company-select').onchange({target:{value:'1'}});
+  crm.node('#company-select').onchange({target:{value:id}});
+  assert.equal(crm.run('db.products[0].code'),'NEW');
+  assert.deepEqual(legacyKeys.map(key=>crm.storage.get(key)),original);
+});
+
+test('respaldo de empresa creada manualmente se recupera como empresa separada', async () => {
+  const sender=setup(), receiver=setup(JSON.stringify(sample));
+  const id='local-00000000-0000-4000-8000-000000000015';
+  sender.run(`registerLocalCompany('${id}','Empresa prueba')`);
+  const backup=await sender.make(sample,id);
+  assert.equal(backup.companyName,'Empresa prueba');
+  await assert.rejects(sender.inspect({...backup,companyName:'Otro nombre'}),/huella/);
+  await receiver.preview(backup);
+  assert.match(receiver.node('#modal-body').innerHTML,/sin reemplazar Bonfigli/);
+  const newKey=`ferreteria-crm-v1-company-${id}`;
+  assert.equal(receiver.storage.get(newKey),undefined);
+  receiver.node('#create-company-from-backup').onclick();
+  assert.equal(receiver.run('companyId'),id);
+  assert.equal(receiver.storage.get(bonfigli),JSON.stringify(sample));
+  assert.equal(receiver.storage.get(newKey),JSON.stringify(sample));
+  assert.equal(JSON.parse(receiver.storage.get('ferreteria-local-companies-v1'))[id],'Empresa prueba');
+  receiver.node('#company-select').onchange({target:{value:'2'}});
+  await receiver.preview(backup);
+  assert.match(receiver.node('#modal-body').innerHTML,/pertenece a otra empresa/);
+});
