@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '53';
+const CRM_VERSION = '54';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -74,7 +74,7 @@ function paymentTermLabel(days) {
 let db = {clients:[],products:[],orders:[],payments:[],invoices:[]};
 let view = 'panel';
 let storageBlocked = false;
-const PAYMENT_METHODS=['Efectivo','Transferencia','eCheq','Cheque','Otro'];
+const PAYMENT_METHODS=['Efectivo','Transferencia','eCheq','Cheque','Retención','Otro'];
 function loadCompany() {
   db={clients:[],products:[],orders:[],payments:[],invoices:[]};storageBlocked=false;$('#storage-warning').hidden=true;
   try { const raw = localStorage.getItem(KEY); if (raw) { const data = JSON.parse(raw); validateBackup(data); data.invoices ??= []; db = data; } else if (window.INITIAL_CATALOGS?.[companyId]) { db.products=structuredClone(window.INITIAL_CATALOGS[companyId].products); localStorage.setItem(KEY,JSON.stringify(db)); } }
@@ -697,13 +697,13 @@ function editProduct(id) {
 function payment(id) {
   const c=client(id);if(!c)return;
   const owner=companyId;let sequence=0;
-  modal(`Registrar pago · ${c.name}`,`<p>Saldo actual: <strong>${money(balance(id))}</strong></p><form id="payment-form">${field('Fecha de recepción del pago','date',date(),'date','required')}<h3>Medios de pago del recibo</h3><p class="help">Cargá cada eCheq, cheque, transferencia o efectivo por separado. Se suman en un único recibo y se descuentan una sola vez. Registrar un eCheq no controla su acreditación bancaria.</p><div id="payment-tenders"></div><button type="button" id="add-tender">+ Agregar otro medio de pago</button><p class="balance">Total recibido: <span id="payment-total">${money(0)}</span></p>${field('Observaciones (opcional)','note','','text','placeholder="Detalle del pago…"')}<div class="form-actions"><button class="primary">Guardar pago y recibo</button></div></form>`);
+  modal(`Registrar pago · ${c.name}`,`<p>Saldo actual: <strong>${money(balance(id))}</strong></p><form id="payment-form">${field('Fecha de recepción del pago','date',date(),'date','required')}<h3>Medios de pago del recibo</h3><p class="help">Cargá cada medio por separado. Si hay una retención, elegí Retención e indicá el número de certificado en Referencia. Se suman en un único recibo y se descuentan una sola vez. Registrar un eCheq no controla su acreditación bancaria.</p><div id="payment-tenders"></div><button type="button" id="add-tender">+ Agregar otro medio de pago</button><p class="balance">Total aplicado: <span id="payment-total">${money(0)}</span></p>${field('Observaciones (opcional)','note','','text','placeholder="Detalle del pago…"')}<div class="form-actions"><button class="primary">Guardar pago y recibo</button></div></form>`);
   $('#payment-form').insertAdjacentHTML('afterbegin','<p class="help">Pago a cuenta: se aplica primero al saldo inicial y después a las facturas más antiguas por fecha de emisión. No afecta los pedidos.</p>');
   const total=()=>{$('#payment-total').textContent=money(round([...document.querySelectorAll('#payment-tenders [name="amount"]')].reduce((sum,input)=>sum+(Number(input.value)||0),0)));};
   const add=()=>{
     if(document.querySelectorAll('.payment-tender').length>=50)return toast('Podés incluir hasta 50 medios por recibo.');
     const i=sequence++,input=(label,name,type='text',extra='')=>field(label,`${name}-${i}`,'',type,extra).replace(`name="${name}-${i}"`,`name="${name}"`);
-    $('#payment-tenders').insertAdjacentHTML('beforeend',`<section class="panel payment-tender" style="margin-bottom:12px"><div class="form-grid"><div class="field"><label for="method-${i}">Medio de pago</label><select id="method-${i}" name="method">${PAYMENT_METHODS.map(m=>`<option>${m}</option>`).join('')}</select></div>${input('Importe recibido ($)','amount','number','required min="0.01" step="0.01"')}${input('Número de eCheq / cheque o referencia','reference','text','maxlength="150"')}${input('Banco (opcional)','bank','text','maxlength="100"')}${input('Vencimiento del cheque (opcional)','due','date')}</div><button type="button" data-remove-tender>Quitar este medio</button></section>`);
+    $('#payment-tenders').insertAdjacentHTML('beforeend',`<section class="panel payment-tender" style="margin-bottom:12px"><div class="form-grid"><div class="field"><label for="method-${i}">Medio de pago</label><select id="method-${i}" name="method">${PAYMENT_METHODS.map(m=>`<option>${m}</option>`).join('')}</select></div>${input('Importe ($)','amount','number','required min="0.01" step="0.01"')}${input('Referencia (cheque, transferencia o certificado de retención)','reference','text','maxlength="150"')}${input('Banco (opcional)','bank','text','maxlength="100"')}${input('Vencimiento del cheque (opcional)','due','date')}</div><button type="button" data-remove-tender>Quitar este medio</button></section>`);
     if(i===0)$('#amount-0').id='amount';total();
   };
   $('#add-tender').onclick=add;
@@ -718,7 +718,7 @@ function payment(id) {
     if(!validTenders(tenders,amount))return alert('Revisá los importes. Cada medio debe ser mayor a cero; los eCheq y cheques necesitan su número o referencia.');
     const before=balance(id),after=round(before-amount);if(!Number.isFinite(before)||!Number.isFinite(after))return alert('Revisá los importes de la cuenta.');
     const record={id:uid(),clientId:id,amount,date:f.get('date'),note:f.get('note').trim(),receipt:{number:Math.max(0,...db.payments.map(p=>p.receipt?.number||0))+1,balanceBefore:before,balanceAfter:after,issuedAt:new Date().toISOString(),companyName:companyNames[companyId],clientName:c.name,clientPhone:c.phone,clientAddress:c.address,clientCuit:c.cuit||'',clientZone:c.zone||'',clientEmail:c.email||'',tenders,applications:paymentApplications(id,amount)}};
-    if(commit(n=>n.payments.push(record))){render();modal('Pago registrado',`<p>Se recibió <strong>${money(amount)}</strong> de ${esc(c.name)}.</p><div class="order-summary"><div class="summary-row"><span>Saldo anterior</span><span>${money(before)}</span></div><div class="summary-row total"><span>Saldo restante</span><span>${money(after)}</span></div></div><p class="help">Saldo positivo: pendiente de cobro. Saldo negativo: a favor del cliente. Saldos al momento de registrar este pago.</p><button class="primary" data-receipt="${esc(record.id)}">Descargar recibo PDF #${record.receipt.number}</button>`);}
+    if(commit(n=>n.payments.push(record))){render();modal('Pago registrado',`<p>Se aplicó <strong>${money(amount)}</strong> a la cuenta de ${esc(c.name)}.</p><div class="order-summary"><div class="summary-row"><span>Saldo anterior</span><span>${money(before)}</span></div><div class="summary-row total"><span>Saldo restante</span><span>${money(after)}</span></div></div><p class="help">Saldo positivo: pendiente de cobro. Saldo negativo: a favor del cliente. Saldos al momento de registrar este pago.</p><button class="primary" data-receipt="${esc(record.id)}">Descargar recibo PDF #${record.receipt.number}</button>`);}
   };
 }
 function voidPayment(id) {
@@ -738,8 +738,8 @@ function editPayment(id) {
   const owner=companyId;
   const originalTenders=p.receipt?.tenders?.length?structuredClone(p.receipt.tenders):[{method:'Efectivo',amount:p.amount,reference:'',bank:'',due:''}];
   let sequence=originalTenders.length;
-  const tenderHtml=(t,i)=>`<section class="panel payment-tender" style="margin-bottom:12px"><div class="form-grid"><div class="field"><label for="method-${i}">Medio de pago</label><select id="method-${i}" name="method">${PAYMENT_METHODS.map(m=>`<option ${m===t.method?'selected':''}>${m}</option>`).join('')}</select></div><div class="field"><label for="amount-${i}">Importe recibido ($)</label><input id="amount-${i}" name="amount" type="number" min="0.01" step="0.01" value="${esc(t.amount)}" required></div><div class="field"><label for="reference-${i}">Número de eCheq / cheque o referencia</label><input id="reference-${i}" name="reference" maxlength="150" value="${esc(t.reference||'')}"></div><div class="field"><label for="bank-${i}">Banco (opcional)</label><input id="bank-${i}" name="bank" maxlength="100" value="${esc(t.bank||'')}"></div><div class="field"><label for="due-${i}">Vencimiento del cheque (opcional)</label><input id="due-${i}" name="due" type="date" value="${esc(t.due||'')}"></div></div><button type="button" data-remove-tender>Quitar este medio</button></section>`;
-  modal(`Editar pago · ${c.name}`,`<p>Saldo actual: <strong>${money(balance(id))}</strong>${p.receipt?` · Recibo #${p.receipt.number}`:''}</p><p class="help">Se corrige el mismo pago: no se crea un recibo nuevo. Si ya entregaste el recibo anterior, descargá el corregido.</p><form id="payment-edit-form">${field('Fecha de recepción del pago','date',p.date,'date','required')}<h3>Medios de pago del recibo</h3><p class="help">Cargá cada eCheq, cheque, transferencia o efectivo por separado. Se suman en un único recibo y se descuentan una sola vez.</p><div id="payment-tenders">${originalTenders.map(tenderHtml).join('')}</div><button type="button" id="add-tender">+ Agregar otro medio de pago</button><p class="balance">Total recibido: <span id="payment-total">${money(p.amount)}</span></p>${field('Observaciones (opcional)','note',p.note,'text','placeholder="Detalle del pago…"')}<div class="form-actions"><button class="primary">Guardar cambios</button></div></form>`);
+  const tenderHtml=(t,i)=>`<section class="panel payment-tender" style="margin-bottom:12px"><div class="form-grid"><div class="field"><label for="method-${i}">Medio de pago</label><select id="method-${i}" name="method">${PAYMENT_METHODS.map(m=>`<option ${m===t.method?'selected':''}>${m}</option>`).join('')}</select></div><div class="field"><label for="amount-${i}">Importe ($)</label><input id="amount-${i}" name="amount" type="number" min="0.01" step="0.01" value="${esc(t.amount)}" required></div><div class="field"><label for="reference-${i}">Referencia (cheque, transferencia o certificado de retención)</label><input id="reference-${i}" name="reference" maxlength="150" value="${esc(t.reference||'')}"></div><div class="field"><label for="bank-${i}">Banco (opcional)</label><input id="bank-${i}" name="bank" maxlength="100" value="${esc(t.bank||'')}"></div><div class="field"><label for="due-${i}">Vencimiento del cheque (opcional)</label><input id="due-${i}" name="due" type="date" value="${esc(t.due||'')}"></div></div><button type="button" data-remove-tender>Quitar este medio</button></section>`;
+  modal(`Editar pago · ${c.name}`,`<p>Saldo actual: <strong>${money(balance(id))}</strong>${p.receipt?` · Recibo #${p.receipt.number}`:''}</p><p class="help">Se corrige el mismo pago: no se crea un recibo nuevo. Si ya entregaste el recibo anterior, descargá el corregido.</p><form id="payment-edit-form">${field('Fecha de recepción del pago','date',p.date,'date','required')}<h3>Medios de pago del recibo</h3><p class="help">Cargá cada medio por separado. Si hay una retención, elegí Retención e indicá el número de certificado en Referencia. Se suman en un único recibo y se descuentan una sola vez.</p><div id="payment-tenders">${originalTenders.map(tenderHtml).join('')}</div><button type="button" id="add-tender">+ Agregar otro medio de pago</button><p class="balance">Total aplicado: <span id="payment-total">${money(p.amount)}</span></p>${field('Observaciones (opcional)','note',p.note,'text','placeholder="Detalle del pago…"')}<div class="form-actions"><button class="primary">Guardar cambios</button></div></form>`);
   const total=()=>{$('#payment-total').textContent=money(round([...document.querySelectorAll('#payment-tenders [name="amount"]')].reduce((sum,input)=>sum+(Number(input.value)||0),0)));};
   const add=()=>{
     if(document.querySelectorAll('.payment-tender').length>=50)return toast('Podés incluir hasta 50 medios por recibo.');
@@ -1229,7 +1229,7 @@ function buildReceiptPdf(payment, customer, company, JsPDF, logo, issuer = [], s
 
   if (y+(r?.balanceAfter<0 ? 31 : 13)>bottom) newPage();
   style(12,true);
-  doc.text('Total recibido',left+2,y+7);
+  doc.text(tenders.some(t=>t.method==='Retención')?'Total aplicado':'Total recibido',left+2,y+7);
   doc.text(text(money(payment.amount)),right-2,y+7,{align:'right'});
   y += 13;
   if (r?.balanceAfter<0) {
