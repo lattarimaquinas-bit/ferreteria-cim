@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '52';
+const CRM_VERSION = '53';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -668,7 +668,26 @@ function deleteInvoice(id,companyKey) {
 }
 function chooseAccountPayment() {
   if(!db.clients.length)return toast('Primero cargá un cliente.');
-  modal('Elegir cliente para registrar pago',`<form id="choose-payment"><div class="field"><label for="payment-client">Cliente</label><select id="payment-client" required><option value="">Seleccionar…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${money(balance(c.id))}</option>`).join('')}</select></div><button class="primary">Continuar</button></form>`);$('#choose-payment').onsubmit=e=>{e.preventDefault();payment($('#payment-client').value);};
+  const owner=companyId;
+  const label=c=>[c.name,c.cuit&&'CUIT '+formatCuit(c.cuit),c.zone].filter(Boolean).join(' · ');
+  modal('Elegir cliente para registrar pago',`<form id="choose-payment">
+    <div class="field">
+      <label for="payment-client">Cliente</label>
+      <div class="actions"><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Seleccionar cliente</button></div>
+      <div id="client-finder" hidden>
+        <input type="search" id="client-query" aria-label="Buscar cliente por nombre, CUIT o zona" placeholder="Nombre, CUIT o zona…">
+        <div id="client-matches" style="max-height:12rem;overflow:auto"></div>
+      </div>
+      <select id="payment-client" required><option value="">Elegí un cliente…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(label(c))} · ${money(balance(c.id))}</option>`).join('')}</select>
+    </div>
+    <button class="primary">Continuar</button>
+  </form>`);
+  const select=$('#payment-client');
+  bindClientFinder(select,{search:clientSearch,label});
+  $('#choose-payment').onsubmit=e=>{
+    e.preventDefault();
+    if(owner===companyId&&client(select.value))payment(select.value);
+  };
 }
 function editProduct(id) {
   const p = db.products.find(p=>p.id===id) || {code:'',name:'',price:0};
@@ -1595,7 +1614,7 @@ $('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#pending-invoi
 $('#today').textContent=new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
 render();
 
-function bindClientFinder(select) {
+function bindClientFinder(select,{search=c=>c.name,label=c=>c.name}={}) {
   const finder = $('#client-finder'), query = $('#client-query'), matches = $('#client-matches');
   const toggleFinder = open => {
     finder.hidden = !open;
@@ -1607,11 +1626,11 @@ function bindClientFinder(select) {
     const term = normalize(query.value);
     matches.replaceChildren();
     if (!term) return;
-    for (const customer of db.clients.filter(c => normalize(c.name).includes(term))) {
+    for (const customer of db.clients.filter(c => normalize(search(c)).includes(term))) {
       const button = document.createElement('button');
       button.type = 'button';
       button.style.display = 'block';
-      button.textContent = customer.name;
+      button.textContent = label(customer);
       button.onclick = () => {
         select.value = customer.id;
         select.dispatchEvent(new Event('change'));
