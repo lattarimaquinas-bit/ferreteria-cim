@@ -467,3 +467,31 @@ test('cambia la dirección de un pedido sin tocar el otro local, el cliente ni l
   assert.equal(current().orders[0].deliveryAddress,'Local habitual');
   assert.deepEqual(JSON.parse(crm.storage.get(dimafe)),empty);
 });
+
+test('guarda un segundo local y ofrece las direcciones del cliente activo sin cambiar su domicilio', async () => {
+  const customer = {id:'c1',name:'Cliente sintético',phone:'',address:'Domicilio fiscal',deliveryAddress:'Local habitual',notes:'',followup:'',opening:0,discount:15};
+  const crm = setup(JSON.stringify({...empty,clients:[customer]}));
+  const form = values => crm.node('#client-form').onsubmit({preventDefault(){},target:values});
+  crm.run("editClient('c1')");
+  assert.match(crm.node('#modal-body').innerHTML,/Segunda dirección de entrega/);
+  form({name:customer.name,address:customer.address,'delivery-address':customer.deliveryAddress,'second-delivery-address':' Local alternativo & depósito ',discount:'15',opening:'0'});
+  const data = JSON.parse(crm.storage.get(bonfigli));
+  assert.equal(data.clients[0].address,'Domicilio fiscal');
+  assert.equal(data.clients[0].deliveryAddress,'Local habitual');
+  assert.equal(data.clients[0].secondDeliveryAddress,'Local alternativo & depósito');
+  const backup = await crm.make(data);
+  assert.equal(backup.data.clients[0].secondDeliveryAddress,'Local alternativo & depósito');
+  assert.throws(() => crm.run("validateBackup({...db,clients:[{...db.clients[0],secondDeliveryAddress:42}]})"));
+  assert.throws(() => crm.run("validateBackup({...db,clients:[{...db.clients[0],secondDeliveryAddress:'x'.repeat(251)}]})"));
+  crm.run("changeOrderDelivery('no-existe')");
+  crm.run("const testPicker = bindDeliveryLocationPicker($('#order-delivery-location'), $('#order-delivery-address')); testPicker(db.clients[0]);");
+  const sel = crm.node('#order-delivery-location');
+  const field = crm.node('#order-delivery-address');
+  assert.match(sel.innerHTML,/Local alternativo &amp; depósito/);
+  sel.value = 'second';
+  sel.onchange();
+  assert.equal(field.value,'Local alternativo & depósito');
+  assert.equal(JSON.parse(crm.storage.get(bonfigli)).orders.length,0);
+  crm.run("testPicker({address:'Otro cliente'});");
+  assert.doesNotMatch(sel.innerHTML,/Local alternativo/);
+});
