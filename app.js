@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '56';
+const CRM_VERSION = '57';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -307,7 +307,7 @@ function previewDimafeClientCopy() {
 }
 function editClient(id) {
   const c = client(id) || {name:'',phone:'',address:'',discount:0,opening:0,notes:'',followup:''};
-  modal(id?'Editar cliente':'Nuevo cliente',`<form id="client-form"><div class="form-grid">${field('Nombre *','name',c.name,'text','required maxlength="150"')}${field('CUIT (opcional)','cuit',formatCuit(c.cuit),'text','inputmode="numeric" maxlength="13" placeholder="20-12345678-6"')}${field('Zona','zone',c.zone||'','text','maxlength="100" placeholder="Ej.: Norte, Centro, Ruta 8"')}${field('Teléfono','phone',c.phone,'tel')}${field('Dirección','address',c.address)}${field('Dirección de entrega','delivery-address',c.deliveryAddress || '', 'text', 'maxlength="250" placeholder="Si coincide, dejala vacía"')}${field('Segunda dirección de entrega (opcional)','second-delivery-address',c.secondDeliveryAddress || '', 'text', 'maxlength="250" placeholder="Para otro local del mismo cliente"')}${field('Transporte habitual','transport',c.transport || '', 'text', 'maxlength="150"')}${field('Descuento personal (%)','discount',c.discount,'number','required min="0" max="100" step="0.01"')}${field('Saldo inicial ($)','opening',c.opening,'number','required step="0.01"')}${field('Recordatorio de seguimiento','followup',c.followup,'date')}</div><div class="field"><label for="notes">Notas</label><textarea id="notes" name="notes">${esc(c.notes)}</textarea></div><p class="help">CUIT: 11 dígitos, con o sin guiones. El saldo inicial es la deuda anterior a usar esta app; un valor negativo representa saldo a favor. El descuento solo afecta pedidos nuevos.</p><div class="form-actions"><button class="primary">Guardar cliente</button></div></form>`);
+  modal(id?'Editar cliente':'Nuevo cliente',`<form id="client-form"><div class="form-grid">${field('Nombre *','name',c.name,'text','required maxlength="150"')}${field('CUIT (opcional)','cuit',formatCuit(c.cuit),'text','inputmode="numeric" maxlength="13" placeholder="20-12345678-6"')}${field('Zona','zone',c.zone||'','text','maxlength="100" placeholder="Ej.: Norte, Centro, Ruta 8"')}${field('Teléfono','phone',c.phone,'tel')}${field('Dirección fiscal (facturación)','address',c.address)}${field('Dirección de entrega','delivery-address',c.deliveryAddress || '', 'text', 'maxlength="250" placeholder="Si coincide, dejala vacía"')}${field('Segunda dirección de entrega (opcional)','second-delivery-address',c.secondDeliveryAddress || '', 'text', 'maxlength="250" placeholder="Para otro local del mismo cliente"')}${field('Transporte habitual','transport',c.transport || '', 'text', 'maxlength="150"')}${field('Descuento personal (%)','discount',c.discount,'number','required min="0" max="100" step="0.01"')}${field('Saldo inicial ($)','opening',c.opening,'number','required step="0.01"')}${field('Recordatorio de seguimiento','followup',c.followup,'date')}</div><div class="field"><label for="notes">Notas</label><textarea id="notes" name="notes">${esc(c.notes)}</textarea></div><p class="help">CUIT: 11 dígitos, con o sin guiones. El saldo inicial es la deuda anterior a usar esta app; un valor negativo representa saldo a favor. El descuento solo afecta pedidos nuevos.</p><div class="form-actions"><button class="primary">Guardar cliente</button></div></form>`);
   $('#client-form .form-grid').insertAdjacentHTML('beforeend',field('Email (opcional)','email',c.email||'','email','maxlength="254" autocomplete="email" placeholder="cliente@ejemplo.com"'));
   $('#client-form .form-grid').insertAdjacentHTML('beforeend',field('Plazo de pago (días corridos)','payment-term',c.paymentTermDays,'number',`min="0" max="${MAX_PAYMENT_TERM_DAYS}" step="1" aria-describedby="payment-term-help"`));
   $('#client-form .form-grid').insertAdjacentHTML('afterend','<p class="help" id="payment-term-help">0 días indica contado. Dejalo vacío para cargar el vencimiento manualmente.</p>');
@@ -364,7 +364,7 @@ function deleteClient(id) {
 function showClient(id) {
   const c = client(id); if(!c)return;
   const movements = [...db.invoices.filter(i=>i.clientId===id).map(i=>({date:i.date,detail:`Factura ${i.number} · vence ${prettyDate(i.due)}`,amount:i.amount})),...activePayments(id).map(p=>({date:p.date,detail:`Pago · ${paymentDetail(p)||'Sin detalle'}`,amount:-p.amount}))].sort((a,b)=>a.date.localeCompare(b.date));
-  modal(c.name,`<div class="actions"><span class="badge">Descuento: ${c.discount}%</span><button data-edit-client="${esc(id)}">Editar cliente</button><button class="primary" data-payment="${esc(id)}">Registrar pago</button></div><p>${esc(c.phone)}${c.address?` · ${esc(c.address)}`:''}</p><p class="muted">${esc(c.notes)}</p>${c.followup?`<p class="notice">Seguimiento: ${prettyDate(c.followup)}</p>`:''}<small>SALDO ACTUAL · positivo: debe / negativo: a favor</small><div class="balance">${money(balance(id))}</div>${table(['Fecha','Movimiento','Importe'],`<tr><td>—</td><td>Saldo inicial</td><td>${money(c.opening)}</td></tr>`+movements.map(m=>`<tr><td>${prettyDate(m.date)}</td><td>${esc(m.detail)}</td><td>${money(m.amount)}</td></tr>`).join(''))}`);
+  modal(c.name,`<div class="actions"><span class="badge">Descuento: ${c.discount}%</span><button data-edit-client="${esc(id)}">Editar cliente</button><button class="primary" data-payment="${esc(id)}">Registrar pago</button></div><p>${esc(c.phone)}${c.address?` · <strong>Dirección fiscal (facturación):</strong> ${esc(c.address)}`:''}</p><p class="muted">${esc(c.notes)}</p>${c.followup?`<p class="notice">Seguimiento: ${prettyDate(c.followup)}</p>`:''}<small>SALDO ACTUAL · positivo: debe / negativo: a favor</small><div class="balance">${money(balance(id))}</div>${table(['Fecha','Movimiento','Importe'],`<tr><td>—</td><td>Saldo inicial</td><td>${money(c.opening)}</td></tr>`+movements.map(m=>`<tr><td>${prettyDate(m.date)}</td><td>${esc(m.detail)}</td><td>${money(m.amount)}</td></tr>`).join(''))}`);
   $('#modal-body .actions').insertAdjacentHTML('beforeend',`<button data-statement="${esc(id)}">Estado de cuenta PDF</button>`);
   $('#modal-body .actions').insertAdjacentHTML('beforeend','<button id="client-card-pdf">Imprimir ficha del cliente</button>');
   $('#modal-body .actions').insertAdjacentHTML('afterend',`<p>Plazo de pago: ${paymentTermLabel(c.paymentTermDays)}</p>`);
@@ -379,7 +379,7 @@ function showClient(id) {
       const fields = [
         ['Nombre', c.name], ['CUIT', c.cuit && formatCuit(c.cuit)],
         ['Teléfono', c.phone], ['Email', c.email], ['Zona', c.zone],
-        ['Dirección', c.address], ['Dirección de entrega', c.deliveryAddress || c.address], ['Segunda dirección de entrega', c.secondDeliveryAddress],
+        ['Dirección fiscal (facturación)', c.address], ['Dirección de entrega', c.deliveryAddress || c.address], ['Segunda dirección de entrega', c.secondDeliveryAddress],
         ['Transporte habitual', c.transport], ['Plazo de pago', paymentTermLabel(c.paymentTermDays)]
       ];
       for (const [label, value] of fields) {
@@ -1079,7 +1079,7 @@ function orderAddresses(order, customer) {
   const address = customer?.address?.trim();
   const delivery = deliveryForOrder(order, customer);
   const addresses = [];
-  if (address && address !== delivery) addresses.push(['Dirección del cliente', address]);
+  if (address && address !== delivery) addresses.push(['Dirección fiscal (facturación)', address]);
   if (delivery) addresses.push(['Dirección de entrega', delivery]);
   return addresses;
 }
