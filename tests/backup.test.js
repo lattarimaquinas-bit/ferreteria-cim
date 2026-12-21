@@ -430,3 +430,40 @@ test('pedidos: 5.076 productos, selector acotado y código exacto con Enter', ()
   assert.match(crm.node('#order-lines').innerHTML,/Artículo 5073/);
   assert.equal(crm.writes.length,0);
 });
+
+test('cambia la dirección de un pedido sin tocar el otro local, el cliente ni los importes', () => {
+  const customer = {id:'c1',name:'Cliente sintético',phone:'',address:'Domicilio fiscal',deliveryAddress:'Local habitual',transport:'Transporte habitual',notes:'',followup:'',opening:0,discount:15};
+  const order = {id:'o1',number:1,clientId:customer.id,date:'2026-12-10',status:'Preparado',notes:'Original',transport:'Otro transporte',
+    lines:[{productId:'p1',code:'PRUEBA',name:'Artículo de prueba',price:100,qty:2}],subtotal:200,discount:10,discountAmount:20,total:180};
+  const initial = {...empty,clients:[customer],orders:[order,{...order,id:'o2',number:2,deliveryAddress:'Segundo local'}]};
+  const crm = setup(JSON.stringify(initial));
+  const current = () => JSON.parse(crm.storage.get(bonfigli));
+  const field = crm.node('#change-order-delivery-address');
+  const submit = () => crm.node('#change-order-delivery-form').onsubmit({preventDefault() {}});
+  crm.run("changeOrderDelivery('o1')");
+  assert.match(crm.node('#modal-body').innerHTML,/value="Local habitual"/);
+  field.value = '  Tercer local & depósito  ';
+  crm.node('#cancel-order-delivery').onclick();
+  assert.deepEqual(current(),initial);
+  crm.run("changeOrderDelivery('o1')");
+  field.value = '  Tercer local & depósito  ';
+  submit();
+  assert.deepEqual(current(),{...initial,orders:[{...order,deliveryAddress:'Tercer local & depósito'},initial.orders[1]]});
+  assert.match(crm.node('#modal-body').innerHTML,/Tercer local &amp; depósito/);
+  const pdf = crm.run("buildOrderPdf(db.orders[0], db.clients[0], 'Bonfigli', window.jspdf.jsPDF, null).output()");
+  assert.match(pdf,/Tercer local & dep/);
+  assert.doesNotMatch(pdf,/Local habitual|Segundo local/);
+  crm.run("changeOrderDelivery('o1')");
+  field.value = 'x'.repeat(251);
+  submit();
+  assert.equal(current().orders[0].deliveryAddress,'Tercer local & depósito');
+  field.value = ' ';
+  submit();
+  assert.equal(current().orders[0].deliveryAddress,'Local habitual');
+  assert.equal(crm.run("deliveryForOrder({}, {address:'Dirección principal'})"),'Dirección principal');
+  crm.run("changeOrderDelivery('o1'); switchCompany('2')");
+  field.value = 'No debe guardarse';
+  submit();
+  assert.equal(current().orders[0].deliveryAddress,'Local habitual');
+  assert.deepEqual(JSON.parse(crm.storage.get(dimafe)),empty);
+});
