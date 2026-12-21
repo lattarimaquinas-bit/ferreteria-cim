@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '55';
+const CRM_VERSION = '56';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -286,14 +286,14 @@ function previewDimafeClientCopy() {
     validateBackup(destination);
     if (destination.clients.length) return alert('Cabos Castelli ya tiene clientes. No se copió nada.');
     const count = source.clients.length;
-    modal('Copiar clientes de Dimafe', `<p>Se copiarán <strong>${count}</strong> fichas de <strong>Dimafe</strong> a <strong>Cabos Castelli</strong>. Se conservan las de Dimafe.</p><p>Se copian nombre, datos de contacto, CUIT, zona, dirección de entrega y transporte. No se copian saldos, descuentos, plazos, notas, pedidos, facturas ni pagos.</p><div class="form-actions"><button id="cancel-client-copy">Cancelar</button><button class="primary" id="confirm-client-copy">Copiar ${count} fichas</button></div>`);
+    modal('Copiar clientes de Dimafe', `<p>Se copiarán <strong>${count}</strong> fichas de <strong>Dimafe</strong> a <strong>Cabos Castelli</strong>. Se conservan las de Dimafe.</p><p>Se copian nombre, datos de contacto, CUIT, zona, direcciones de entrega y transporte. No se copian saldos, descuentos, plazos, notas, pedidos, facturas ni pagos.</p><div class="form-actions"><button id="cancel-client-copy">Cancelar</button><button class="primary" id="confirm-client-copy">Copiar ${count} fichas</button></div>`);
     $('#cancel-client-copy').onclick=close;
     $('#confirm-client-copy').onclick=()=>{
       if (companyId!=='3' || KEY!==destinationKey || storageBlocked) return;
       try {
         if (localStorage.getItem(destinationKey)!==destinationRaw || localStorage.getItem(sourceKey)!==sourceRaw)
           return alert('Cambió una de las empresas. Cerrá la ventana y volvé a revisar la copia.');
-        const allowed=['name','cuit','zone','email','phone','address','deliveryAddress','transport'];
+        const allowed=['name','cuit','zone','email','phone','address','deliveryAddress','secondDeliveryAddress','transport'];
         const clients=source.clients.map(c=>({
           id:uid(), ...Object.fromEntries(allowed.filter(key=>typeof c[key]==='string').map(key=>[key,c[key]])),
           discount:0,opening:0,notes:'',followup:''
@@ -307,7 +307,7 @@ function previewDimafeClientCopy() {
 }
 function editClient(id) {
   const c = client(id) || {name:'',phone:'',address:'',discount:0,opening:0,notes:'',followup:''};
-  modal(id?'Editar cliente':'Nuevo cliente',`<form id="client-form"><div class="form-grid">${field('Nombre *','name',c.name,'text','required maxlength="150"')}${field('CUIT (opcional)','cuit',formatCuit(c.cuit),'text','inputmode="numeric" maxlength="13" placeholder="20-12345678-6"')}${field('Zona','zone',c.zone||'','text','maxlength="100" placeholder="Ej.: Norte, Centro, Ruta 8"')}${field('Teléfono','phone',c.phone,'tel')}${field('Dirección','address',c.address)}${field('Dirección de entrega','delivery-address',c.deliveryAddress || '', 'text', 'maxlength="250" placeholder="Si coincide, dejala vacía"')}${field('Transporte habitual','transport',c.transport || '', 'text', 'maxlength="150"')}${field('Descuento personal (%)','discount',c.discount,'number','required min="0" max="100" step="0.01"')}${field('Saldo inicial ($)','opening',c.opening,'number','required step="0.01"')}${field('Recordatorio de seguimiento','followup',c.followup,'date')}</div><div class="field"><label for="notes">Notas</label><textarea id="notes" name="notes">${esc(c.notes)}</textarea></div><p class="help">CUIT: 11 dígitos, con o sin guiones. El saldo inicial es la deuda anterior a usar esta app; un valor negativo representa saldo a favor. El descuento solo afecta pedidos nuevos.</p><div class="form-actions"><button class="primary">Guardar cliente</button></div></form>`);
+  modal(id?'Editar cliente':'Nuevo cliente',`<form id="client-form"><div class="form-grid">${field('Nombre *','name',c.name,'text','required maxlength="150"')}${field('CUIT (opcional)','cuit',formatCuit(c.cuit),'text','inputmode="numeric" maxlength="13" placeholder="20-12345678-6"')}${field('Zona','zone',c.zone||'','text','maxlength="100" placeholder="Ej.: Norte, Centro, Ruta 8"')}${field('Teléfono','phone',c.phone,'tel')}${field('Dirección','address',c.address)}${field('Dirección de entrega','delivery-address',c.deliveryAddress || '', 'text', 'maxlength="250" placeholder="Si coincide, dejala vacía"')}${field('Segunda dirección de entrega (opcional)','second-delivery-address',c.secondDeliveryAddress || '', 'text', 'maxlength="250" placeholder="Para otro local del mismo cliente"')}${field('Transporte habitual','transport',c.transport || '', 'text', 'maxlength="150"')}${field('Descuento personal (%)','discount',c.discount,'number','required min="0" max="100" step="0.01"')}${field('Saldo inicial ($)','opening',c.opening,'number','required step="0.01"')}${field('Recordatorio de seguimiento','followup',c.followup,'date')}</div><div class="field"><label for="notes">Notas</label><textarea id="notes" name="notes">${esc(c.notes)}</textarea></div><p class="help">CUIT: 11 dígitos, con o sin guiones. El saldo inicial es la deuda anterior a usar esta app; un valor negativo representa saldo a favor. El descuento solo afecta pedidos nuevos.</p><div class="form-actions"><button class="primary">Guardar cliente</button></div></form>`);
   $('#client-form .form-grid').insertAdjacentHTML('beforeend',field('Email (opcional)','email',c.email||'','email','maxlength="254" autocomplete="email" placeholder="cliente@ejemplo.com"'));
   $('#client-form .form-grid').insertAdjacentHTML('beforeend',field('Plazo de pago (días corridos)','payment-term',c.paymentTermDays,'number',`min="0" max="${MAX_PAYMENT_TERM_DAYS}" step="1" aria-describedby="payment-term-help"`));
   $('#client-form .form-grid').insertAdjacentHTML('afterend','<p class="help" id="payment-term-help">0 días indica contado. Dejalo vacío para cargar el vencimiento manualmente.</p>');
@@ -315,6 +315,9 @@ function editClient(id) {
     e.preventDefault();
     const f = new FormData(e.target);
     const record = {id:id||uid(),name:f.get('name').trim(),cuit:cuitDigits(f.get('cuit')),zone:f.get('zone').trim(),email:f.get('email').trim(),phone:f.get('phone').trim(),address:f.get('address').trim(),deliveryAddress:f.get('delivery-address').trim(),transport:f.get('transport').trim(),discount:Number(f.get('discount')),opening:round(Number(f.get('opening'))),notes:f.get('notes').trim(),followup:f.get('followup')};
+    const secondAddress = String(f.get('second-delivery-address') || '').trim();
+    if (secondAddress.length > 250) return alert('La segunda dirección tiene que tener hasta 250 caracteres.');
+    if (secondAddress) record.secondDeliveryAddress = secondAddress;
     const term=f.get('payment-term');
     if (term!=='') {
       const days=Number(term);
@@ -376,7 +379,7 @@ function showClient(id) {
       const fields = [
         ['Nombre', c.name], ['CUIT', c.cuit && formatCuit(c.cuit)],
         ['Teléfono', c.phone], ['Email', c.email], ['Zona', c.zone],
-        ['Dirección', c.address], ['Dirección de entrega', c.deliveryAddress || c.address],
+        ['Dirección', c.address], ['Dirección de entrega', c.deliveryAddress || c.address], ['Segunda dirección de entrega', c.secondDeliveryAddress],
         ['Transporte habitual', c.transport], ['Plazo de pago', paymentTermLabel(c.paymentTermDays)]
       ];
       for (const [label, value] of fields) {
@@ -394,8 +397,8 @@ function showClient(id) {
     }
   };
   const deliveryAddress = c.deliveryAddress || c.address;
-  if (deliveryAddress || c.transport) {
-    $('#modal-body .actions').insertAdjacentHTML('afterend', `<p><strong>Dirección de entrega</strong> ${esc(deliveryAddress || '—')}<br><strong>Transporte habitual</strong> ${esc(c.transport || '—')}</p>`);
+  if (deliveryAddress || c.secondDeliveryAddress || c.transport) {
+    $('#modal-body .actions').insertAdjacentHTML('afterend', `<p><strong>Dirección de entrega</strong> ${esc(deliveryAddress || '—')}${c.secondDeliveryAddress ? `<br><strong>Segunda dirección de entrega</strong> ${esc(c.secondDeliveryAddress)}` : ''}<br><strong>Transporte habitual</strong> ${esc(c.transport || '—')}</p>`);
   }
   if(c.email)$('#modal-body .actions').insertAdjacentHTML('afterend',`<p>Email: ${esc(c.email)}</p>`);
   $('#modal-body .actions').insertAdjacentHTML('afterend',`<p>${c.cuit?`CUIT: ${esc(formatCuit(c.cuit))}`:''}${c.zone?` · Zona: ${esc(c.zone)}`:''}</p>`);
@@ -793,7 +796,7 @@ function newOrder(id) {
     (/Linux/i.test(platform || navigator.userAgent) && navigator.maxTouchPoints > 0 &&
       window.matchMedia('(any-pointer: coarse)').matches);
   const quickFormAttribute = isAndroid ? 'form="quick-order-entry"' : '';
-  modal('Nuevo pedido',`${isAndroid ? '<form id="quick-order-entry" hidden><button type="submit" formnovalidate></button></form>' : ''}<form id="order-form"><div class="form-grid"><div class="field"><label for="order-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="order-client" required><option value="">Seleccionar cliente…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.discount}% dto.</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div>${field('Fecha','order-date',date(),'date','required')}${field('Dirección de entrega','order-delivery-address','','text','maxlength="250" placeholder="Solo para este pedido"')}${field('Transporte del pedido','order-transport','','text','maxlength="150"')}</div><div class="field"><label for="product-search">Buscar un producto</label><input id="product-search" ${quickFormAttribute} placeholder="Código o descripción…"><div class="actions"><button type="button" id="dictate-order" aria-controls="voice-order-status">🎙 Dictar artículos</button><span class="help" id="voice-order-status" role="status">Decí: código 123, cantidad 2. Revisá antes de guardar.</span></div><button type="button" id="exact-product" hidden></button><select id="add-product" aria-label="Agregar producto" aria-describedby="order-product-count"></select><p id="order-product-count" class="help" role="status" hidden></p><div id="order-product-pages" hidden><div class="actions"><button type="button" id="order-products-prev">Productos anteriores</button><button type="button" id="order-products-next">Ver más productos</button></div></div></div><div id="order-lines"></div><div class="order-summary" id="order-summary"></div>${field('Notas del pedido','order-notes')}<div class="form-actions"><button id="save-order" class="primary">Guardar pedido</button></div></form>`);
+  modal('Nuevo pedido',`${isAndroid ? '<form id="quick-order-entry" hidden><button type="submit" formnovalidate></button></form>' : ''}<form id="order-form"><div class="form-grid"><div class="field"><label for="order-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="order-client" required><option value="">Seleccionar cliente…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.discount}% dto.</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div>${field('Fecha','order-date',date(),'date','required')}${deliveryLocationPicker('order-delivery-location')}${field('Dirección de entrega','order-delivery-address','','text','maxlength="250" placeholder="Solo para este pedido"')}${field('Transporte del pedido','order-transport','','text','maxlength="150"')}</div><div class="field"><label for="product-search">Buscar un producto</label><input id="product-search" ${quickFormAttribute} placeholder="Código o descripción…"><div class="actions"><button type="button" id="dictate-order" aria-controls="voice-order-status">🎙 Dictar artículos</button><span class="help" id="voice-order-status" role="status">Decí: código 123, cantidad 2. Revisá antes de guardar.</span></div><button type="button" id="exact-product" hidden></button><select id="add-product" aria-label="Agregar producto" aria-describedby="order-product-count"></select><p id="order-product-count" class="help" role="status" hidden></p><div id="order-product-pages" hidden><div class="actions"><button type="button" id="order-products-prev">Productos anteriores</button><button type="button" id="order-products-next">Ver más productos</button></div></div></div><div id="order-lines"></div><div class="order-summary" id="order-summary"></div>${field('Notas del pedido','order-notes')}<div class="form-actions"><button id="save-order" class="primary">Guardar pedido</button></div></form>`);
   const preview = $('#exact-product');
   const productLookup = buildOrderProductLookup(db.products);
   const exactProduct = productLookup.exact;
@@ -839,12 +842,15 @@ function newOrder(id) {
     deliveryAddress.value = deliveryForOrder(original, client(original.clientId));
     transport.value = original.transport ?? '';
   }
+  const refreshDeliveryLocations = bindDeliveryLocationPicker($('#order-delivery-location'), deliveryAddress);
+  refreshDeliveryLocations(client(deliveryClientId));
   function updateDelivery() {
     if (deliveryClientId === orderClient.value) return;
     deliveryClientId = orderClient.value;
     const customer = client(deliveryClientId);
     deliveryAddress.value = defaultDeliveryAddress(customer);
     transport.value = customer?.transport || '';
+    refreshDeliveryLocations(customer);
   }
   const totals=()=>{const selected=$('#order-client').value;const discount=original&&selected===original.clientId?original.discount:client(selected)?.discount||0;const subtotal=round(lines.reduce((s,l)=>s+round(l.price*l.qty),0));const discountAmount=round(subtotal*discount/100);return {subtotal,discount,discountAmount,total:round(subtotal-discountAmount)};};
   const summary=()=>{const t=totals();$('#order-summary').innerHTML=`<div class="summary-row"><span>Subtotal de lista</span><span>${money(t.subtotal)}</span></div><div class="summary-row"><span>Descuento del cliente (${t.discount}%)</span><span>− ${money(t.discountAmount)}</span></div><div class="summary-row total"><span>Total</span><span>${money(t.total)}</span></div><p class="help">Este pedido no suma deuda ni genera una factura. Las facturas ya emitidas se cargan por separado en Cuenta corriente.</p>`;};
@@ -1037,6 +1043,35 @@ function newOrder(id) {
 function defaultDeliveryAddress(customer) {
   return customer?.deliveryAddress?.trim() || customer?.address?.trim() || '';
 }
+function deliveryLocations(customer) {
+  const habitual = defaultDeliveryAddress(customer);
+  const second = customer?.secondDeliveryAddress?.trim() || '';
+  return {
+    habitual,
+    second: second && second.toLocaleLowerCase('es') !== habitual.toLocaleLowerCase('es') ? second : '',
+  };
+}
+function deliveryLocationPicker(id) {
+  return `<div data-delivery-locations hidden><div class="field"><label for="${id}">Local de entrega</label><select id="${id}"></select></div></div>`;
+}
+function bindDeliveryLocationPicker(select, input) {
+  let locations = {};
+  const sync = () => {
+    select.value = Object.keys(locations).find(key => locations[key] && locations[key] === input.value.trim()) || '';
+  };
+  input.addEventListener('input', sync);
+  select.onchange = () => {
+    if (select.value && locations[select.value]) input.value = locations[select.value];
+  };
+  return customer => {
+    locations = deliveryLocations(customer);
+    select.closest('[data-delivery-locations]').hidden = !locations.second;
+    select.innerHTML = '<option value="">Otra dirección (escribila abajo)</option>' +
+      (locations.habitual ? `<option value="habitual">Habitual: ${esc(locations.habitual)}</option>` : '') +
+      (locations.second ? `<option value="second">Segundo local: ${esc(locations.second)}</option>` : '');
+    sync();
+  };
+}
 function deliveryForOrder(order, customer) {
   return order?.deliveryAddress?.trim() || defaultDeliveryAddress(customer);
 }
@@ -1067,11 +1102,13 @@ function changeOrderDelivery(id) {
   const customer = client(order.clientId);
   modal(`Dirección de entrega · Pedido #${order.number}`, `<form id="change-order-delivery-form">
     <p><strong>${esc(customer?.name || 'Cliente')}</strong></p>
+    ${deliveryLocationPicker('change-order-delivery-location')}
     ${field('Dirección de entrega', 'change-order-delivery-address', deliveryForOrder(order, customer), 'text', 'maxlength="250" autocomplete="off"')}
     <p class="help">El cambio queda solo en este pedido. Si dejás el campo vacío, se usa la dirección habitual del cliente. Descargá el PDF de nuevo si ya lo habías generado.</p>
     <div class="form-actions"><button type="button" id="cancel-order-delivery">Cancelar</button><button class="primary">Guardar dirección</button></div>
   </form>`);
   const input = $('#change-order-delivery-address');
+  bindDeliveryLocationPicker($('#change-order-delivery-location'), input)(customer);
   $('#cancel-order-delivery').onclick = () => showOrder(id);
   $('#change-order-delivery-form').onsubmit = event => {
     event.preventDefault();
@@ -1669,6 +1706,7 @@ function validateBackup(data) {
   for(const c of data.clients)if(c.email!==undefined&&(!text(c.email)||!validEmail(c.email)))fail();
   for(const c of data.clients)if(c.paymentTermDays!==undefined&&!validPaymentTerm(c.paymentTermDays))fail();
   const optionalText = (value, limit) => value === undefined || (text(value) && value.length <= limit);
+  if (data.clients.some(c => !optionalText(c.secondDeliveryAddress, 250))) fail();
   for (const record of [...data.clients, ...data.orders]) {
     if (!optionalText(record.deliveryAddress, 250) || !optionalText(record.transport, 150)) fail();
   }
