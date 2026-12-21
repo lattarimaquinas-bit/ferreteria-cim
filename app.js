@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '54';
+const CRM_VERSION = '55';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -793,7 +793,7 @@ function newOrder(id) {
     (/Linux/i.test(platform || navigator.userAgent) && navigator.maxTouchPoints > 0 &&
       window.matchMedia('(any-pointer: coarse)').matches);
   const quickFormAttribute = isAndroid ? 'form="quick-order-entry"' : '';
-  modal('Nuevo pedido',`${isAndroid ? '<form id="quick-order-entry" hidden><button type="submit" formnovalidate></button></form>' : ''}<form id="order-form"><div class="form-grid"><div class="field"><label for="order-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="order-client" required><option value="">Seleccionar cliente…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.discount}% dto.</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div>${field('Fecha','order-date',date(),'date','required')}${field('Dirección de entrega','order-delivery-address','','text','maxlength="250"')}${field('Transporte del pedido','order-transport','','text','maxlength="150"')}</div><div class="field"><label for="product-search">Buscar un producto</label><input id="product-search" ${quickFormAttribute} placeholder="Código o descripción…"><div class="actions"><button type="button" id="dictate-order" aria-controls="voice-order-status">🎙 Dictar artículos</button><span class="help" id="voice-order-status" role="status">Decí: código 123, cantidad 2. Revisá antes de guardar.</span></div><button type="button" id="exact-product" hidden></button><select id="add-product" aria-label="Agregar producto" aria-describedby="order-product-count"></select><p id="order-product-count" class="help" role="status" hidden></p><div id="order-product-pages" hidden><div class="actions"><button type="button" id="order-products-prev">Productos anteriores</button><button type="button" id="order-products-next">Ver más productos</button></div></div></div><div id="order-lines"></div><div class="order-summary" id="order-summary"></div>${field('Notas del pedido','order-notes')}<div class="form-actions"><button id="save-order" class="primary">Guardar pedido</button></div></form>`);
+  modal('Nuevo pedido',`${isAndroid ? '<form id="quick-order-entry" hidden><button type="submit" formnovalidate></button></form>' : ''}<form id="order-form"><div class="form-grid"><div class="field"><label for="order-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="order-client" required><option value="">Seleccionar cliente…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.discount}% dto.</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div>${field('Fecha','order-date',date(),'date','required')}${field('Dirección de entrega','order-delivery-address','','text','maxlength="250" placeholder="Solo para este pedido"')}${field('Transporte del pedido','order-transport','','text','maxlength="150"')}</div><div class="field"><label for="product-search">Buscar un producto</label><input id="product-search" ${quickFormAttribute} placeholder="Código o descripción…"><div class="actions"><button type="button" id="dictate-order" aria-controls="voice-order-status">🎙 Dictar artículos</button><span class="help" id="voice-order-status" role="status">Decí: código 123, cantidad 2. Revisá antes de guardar.</span></div><button type="button" id="exact-product" hidden></button><select id="add-product" aria-label="Agregar producto" aria-describedby="order-product-count"></select><p id="order-product-count" class="help" role="status" hidden></p><div id="order-product-pages" hidden><div class="actions"><button type="button" id="order-products-prev">Productos anteriores</button><button type="button" id="order-products-next">Ver más productos</button></div></div></div><div id="order-lines"></div><div class="order-summary" id="order-summary"></div>${field('Notas del pedido','order-notes')}<div class="form-actions"><button id="save-order" class="primary">Guardar pedido</button></div></form>`);
   const preview = $('#exact-product');
   const productLookup = buildOrderProductLookup(db.products);
   const exactProduct = productLookup.exact;
@@ -836,14 +836,14 @@ function newOrder(id) {
   const transport = $('#order-transport');
   let deliveryClientId = orderClient.value;
   if (original) {
-    deliveryAddress.value = original.deliveryAddress ?? '';
+    deliveryAddress.value = deliveryForOrder(original, client(original.clientId));
     transport.value = original.transport ?? '';
   }
   function updateDelivery() {
     if (deliveryClientId === orderClient.value) return;
     deliveryClientId = orderClient.value;
     const customer = client(deliveryClientId);
-    deliveryAddress.value = customer?.deliveryAddress || customer?.address || '';
+    deliveryAddress.value = defaultDeliveryAddress(customer);
     transport.value = customer?.transport || '';
   }
   const totals=()=>{const selected=$('#order-client').value;const discount=original&&selected===original.clientId?original.discount:client(selected)?.discount||0;const subtotal=round(lines.reduce((s,l)=>s+round(l.price*l.qty),0));const discountAmount=round(subtotal*discount/100);return {subtotal,discount,discountAmount,total:round(subtotal-discountAmount)};};
@@ -1032,11 +1032,17 @@ function newOrder(id) {
       draw();
     }
   };
-  $('#order-form').onsubmit=e=>{e.preventDefault();if(owner!==companyId)return;if(original&&!db.orders.some(o=>o.id===original.id))return;if(!client($('#order-client').value))return alert('Seleccioná un cliente.');if(!lines.length)return alert('Agregá al menos un producto.');if(isAndroid && Array.from($('#order-lines').querySelectorAll('[data-qty]')).some(quantity => !validQuantity(quantity)))return;if(lines.some(l=>!Number.isFinite(l.qty)||l.qty<=0))return alert('Revisá las cantidades.');const t=totals();if(![t.subtotal,t.discountAmount,t.total].every(Number.isFinite))return alert('El importe es demasiado grande.');const record={...(original||{}),id:original?.id||uid(),number:original?.number||Math.max(0,...db.orders.map(o=>o.number))+1,clientId:$('#order-client').value,date:$('#order-date').value,deliveryAddress:deliveryAddress.value.trim(),transport:transport.value.trim(),lines:structuredClone(lines),...t,status:original?.status||'Pendiente',notes:$('#order-notes').value.trim()};if(commit(n=>{if(original)n.orders[n.orders.findIndex(o=>o.id===original.id)]=record;else n.orders.push(record);})){close();view='pedidos';render();toast(original?'Pedido actualizado. No afecta la cuenta corriente.':'Pedido guardado. No afecta la cuenta corriente.');}};
+  $('#order-form').onsubmit=e=>{e.preventDefault();if(owner!==companyId)return;if(original&&!db.orders.some(o=>o.id===original.id))return;if(!client($('#order-client').value))return alert('Seleccioná un cliente.');if(!lines.length)return alert('Agregá al menos un producto.');if(isAndroid && Array.from($('#order-lines').querySelectorAll('[data-qty]')).some(quantity => !validQuantity(quantity)))return;if(lines.some(l=>!Number.isFinite(l.qty)||l.qty<=0))return alert('Revisá las cantidades.');const t=totals();if(![t.subtotal,t.discountAmount,t.total].every(Number.isFinite))return alert('El importe es demasiado grande.');const requestedDelivery=deliveryAddress.value.trim();if(requestedDelivery.length>250)return alert('La dirección tiene que tener hasta 250 caracteres.');const record={...(original||{}),id:original?.id||uid(),number:original?.number||Math.max(0,...db.orders.map(o=>o.number))+1,clientId:$('#order-client').value,date:$('#order-date').value,deliveryAddress:requestedDelivery,transport:transport.value.trim(),lines:structuredClone(lines),...t,status:original?.status||'Pendiente',notes:$('#order-notes').value.trim()};if(commit(n=>{if(original)n.orders[n.orders.findIndex(o=>o.id===original.id)]=record;else n.orders.push(record);})){close();view='pedidos';render();toast(original?'Pedido actualizado. No afecta la cuenta corriente.':'Pedido guardado. No afecta la cuenta corriente.');}};
+}
+function defaultDeliveryAddress(customer) {
+  return customer?.deliveryAddress?.trim() || customer?.address?.trim() || '';
+}
+function deliveryForOrder(order, customer) {
+  return order?.deliveryAddress?.trim() || defaultDeliveryAddress(customer);
 }
 function orderAddresses(order, customer) {
   const address = customer?.address?.trim();
-  const delivery = order.deliveryAddress?.trim() || customer?.deliveryAddress?.trim();
+  const delivery = deliveryForOrder(order, customer);
   const addresses = [];
   if (address && address !== delivery) addresses.push(['Dirección del cliente', address]);
   if (delivery) addresses.push(['Dirección de entrega', delivery]);
@@ -1054,11 +1060,41 @@ function deleteOrder(id) {
     toast('Pedido eliminado.');
   }
 }
+function changeOrderDelivery(id) {
+  const order = db.orders.find(o => o.id === id);
+  if (!order) return;
+  const owner = companyId;
+  const customer = client(order.clientId);
+  modal(`Dirección de entrega · Pedido #${order.number}`, `<form id="change-order-delivery-form">
+    <p><strong>${esc(customer?.name || 'Cliente')}</strong></p>
+    ${field('Dirección de entrega', 'change-order-delivery-address', deliveryForOrder(order, customer), 'text', 'maxlength="250" autocomplete="off"')}
+    <p class="help">El cambio queda solo en este pedido. Si dejás el campo vacío, se usa la dirección habitual del cliente. Descargá el PDF de nuevo si ya lo habías generado.</p>
+    <div class="form-actions"><button type="button" id="cancel-order-delivery">Cancelar</button><button class="primary">Guardar dirección</button></div>
+  </form>`);
+  const input = $('#change-order-delivery-address');
+  $('#cancel-order-delivery').onclick = () => showOrder(id);
+  $('#change-order-delivery-form').onsubmit = event => {
+    event.preventDefault();
+    if (owner !== companyId) return;
+    const current = db.orders.find(o => o.id === id);
+    if (!current) return;
+    const value = input.value.trim() || defaultDeliveryAddress(client(current.clientId));
+    if (value.length > 250) {
+      alert('La dirección tiene que tener hasta 250 caracteres.');
+      return;
+    }
+    if (commit(next => { next.orders.find(o => o.id === id).deliveryAddress = value; })) {
+      showOrder(id);
+      toast('Dirección de entrega actualizada solo en este pedido.');
+    }
+  };
+}
 function showOrder(id) {
   const o=db.orders.find(o=>o.id===id);if(!o)return;
   const customer = client(o.clientId);
   const addresses = orderAddresses(o, customer);
-  modal(`Pedido #${o.number}`,`${COMPANY_LOGOS[companyId] ? `<img class="company-logo" src="${COMPANY_LOGOS[companyId]}" alt="">` : ''}<p><strong>${esc(customer?.name)}</strong> · ${prettyDate(o.date)}</p>${addresses.map(([label, value]) => `<p><strong>${label}</strong> ${esc(value)}</p>`).join('')}${o.transport ? `<p><strong>Transporte</strong> ${esc(o.transport)}</p>` : ''}${table(['Producto','Cantidad','Precio de lista','Importe'],o.lines.map(l=>`<tr><td>${esc(l.code)} · ${esc(l.name)}</td><td>${l.qty}</td><td>${money(l.price)}</td><td>${money(round(l.price*l.qty))}</td></tr>`).join(''))}<div class="order-summary"><div class="summary-row"><span>Subtotal</span><span>${money(o.subtotal)}</span></div><div class="summary-row"><span>Descuento (${o.discount}%)</span><span>− ${money(o.discountAmount)}</span></div><div class="summary-row total"><span>Total</span><span>${money(o.total)}</span></div></div><p>${esc(o.notes)}</p><div class="field"><label for="status">Estado de preparación (no indica si está pagado)</label><select id="status">${['Pendiente','Preparado','Entregado'].map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></div><div class="actions"><button id="save-status" class="primary">Guardar estado</button><button id="print-order">Imprimir / PDF</button><button type="button" id="delete-order">Borrar pedido</button></div>`);
+  modal(`Pedido #${o.number}`,`${COMPANY_LOGOS[companyId] ? `<img class="company-logo" src="${COMPANY_LOGOS[companyId]}" alt="">` : ''}<p><strong>${esc(customer?.name)}</strong> · ${prettyDate(o.date)}</p>${addresses.map(([label, value]) => `<p><strong>${label}</strong> ${esc(value)}</p>`).join('')}<div class="actions"><button type="button" id="change-order-delivery">Cambiar dirección de entrega</button></div>${o.transport ? `<p><strong>Transporte</strong> ${esc(o.transport)}</p>` : ''}${table(['Producto','Cantidad','Precio de lista','Importe'],o.lines.map(l=>`<tr><td>${esc(l.code)} · ${esc(l.name)}</td><td>${l.qty}</td><td>${money(l.price)}</td><td>${money(round(l.price*l.qty))}</td></tr>`).join(''))}<div class="order-summary"><div class="summary-row"><span>Subtotal</span><span>${money(o.subtotal)}</span></div><div class="summary-row"><span>Descuento (${o.discount}%)</span><span>− ${money(o.discountAmount)}</span></div><div class="summary-row total"><span>Total</span><span>${money(o.total)}</span></div></div><p>${esc(o.notes)}</p><div class="field"><label for="status">Estado de preparación (no indica si está pagado)</label><select id="status">${['Pendiente','Preparado','Entregado'].map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></div><div class="actions"><button id="save-status" class="primary">Guardar estado</button><button id="print-order">Imprimir / PDF</button><button type="button" id="delete-order">Borrar pedido</button></div>`);
+  $('#change-order-delivery').onclick = () => changeOrderDelivery(id);
   $('#delete-order').onclick = () => deleteOrder(id);
   $('#save-status').onclick=()=>{const status=$('#status').value;if(commit(n=>n.orders.find(x=>x.id===id).status=status)){close();render();toast('Estado actualizado');}};
   $('#print-order').insertAdjacentHTML('beforebegin',`<button class="primary" data-pdf="${esc(id)}">Descargar PDF</button>`);
