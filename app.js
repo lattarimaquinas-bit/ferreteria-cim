@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '60';
+const CRM_VERSION = '61';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -788,14 +788,27 @@ function buildOrderProductLookup(products) {
 function parseSpokenOrder(heard) {
   const phrase = String(heard || '').trim().toLowerCase().replace(/^[¿¡]+|[.!?]+$/g, '').trim();
   const explicit = phrase.match(/^(?:(?:c[oó]digo|art[ií]culo|producto)(?:\s*:\s*|\s+))?([a-z0-9_-]+)(?:\s*[,;:]\s*|\s+)(?:cantidad(?:\s+de)?|por|x)(?:\s*:\s*|\s+)([a-záéíóú]+|\d+(?:[.,]\d{1,3})?)$/i);
-  const short = !explicit && phrase.match(/^(?:(?:c[oó]digo|art[ií]culo|producto)(?:\s*:\s*|\s+))?([a-z0-9_-]+)(?:\s*[,;:]\s+|\s+)([a-záéíóú]+|\d+(?:[.,]\d{1,3})?)$/i);
-  const match = explicit || short;
+  const match = explicit;
   if (!match) return null;
   const units = {un:1,uno:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12,trece:13,catorce:14,quince:15,dieciseis:16,dieciséis:16,diecisiete:17,dieciocho:18,diecinueve:19,veinte:20};
   const raw = match[2];
   const qty = /^\d/.test(raw) ? Number(raw.replace(',', '.')) : units[raw];
   if (!Number.isFinite(qty) || qty <= 0 || qty > 1000000) return null;
-  return short ? {code:match[1],qty,shortValue:raw} : {code:match[1],qty};
+  return {code:match[1],qty};
+}
+// A dictated code may be split by the speech engine: "100 15" means 10015.
+function resolveSpokenCode(heard, exactProduct) {
+  const raw = String(heard || '').trim().toLowerCase().replace(/^[¿¡]+|[.!?]+$/g,'').trim()
+    .replace(/^(?:c[oó]digo|art[ií]culo|producto)(?:\s*:\s*|\s+)/i,'');
+  if (!/^[a-z0-9_-]+(?:\s+[a-z0-9_-]+)*$/i.test(raw)) return null;
+  const parts = raw.split(/\s+/);
+  if (parts.length > 1 && parts.some(part => ['cantidad','por','x'].includes(part))) return null;
+  const joined = parts.join('');
+  const compact = exactProduct(joined);
+  if (raw === joined) return compact || null;
+  const spaced = exactProduct(raw);
+  if (compact === null || spaced === null || (compact && spaced && compact.id !== spaced.id)) return null;
+  return compact || spaced || null;
 }
 function newOrder(id) {
   const original=id?db.orders.find(o=>o.id===id):null;if(id&&!original)return;
@@ -809,7 +822,7 @@ function newOrder(id) {
     (/Linux/i.test(platform || navigator.userAgent) && navigator.maxTouchPoints > 0 &&
       window.matchMedia('(any-pointer: coarse)').matches);
   const quickFormAttribute = isAndroid ? 'form="quick-order-entry"' : '';
-  modal('Nuevo pedido',`${isAndroid ? '<form id="quick-order-entry" hidden><button type="submit" formnovalidate></button></form>' : ''}<form id="order-form"><div class="form-grid"><div class="field"><label for="order-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="order-client" required><option value="">Seleccionar cliente…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.discount}% dto.</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div>${field('Fecha','order-date',date(),'date','required')}${deliveryLocationPicker('order-delivery-location')}${field('Dirección de entrega','order-delivery-address','','text','maxlength="250" placeholder="Solo para este pedido"')}${field('Transporte del pedido','order-transport','','text','maxlength="150"')}</div><div class="field"><label for="product-search">Buscar un producto</label><input id="product-search" ${quickFormAttribute} placeholder="Código o descripción…"><div class="actions"><button type="button" id="dictate-order" aria-controls="voice-order-status">🎙 Dictar artículos</button><span class="help" id="voice-order-status" role="status">Decí: 123 2 o código 123, cantidad 2. Revisá antes de guardar.</span></div><div id="voice-order-editor" hidden><label for="voice-order-text">Texto del dictado (podés corregirlo)</label><div style="display:flex;gap:.4rem;flex-wrap:wrap"><input id="voice-order-text" style="flex:1;min-width:10rem" placeholder="123 2" autocomplete="off" maxlength="150"><button type="button" id="voice-order-add">Agregar dictado</button></div></div><button type="button" id="exact-product" hidden></button><select id="add-product" aria-label="Agregar producto" aria-describedby="order-product-count"></select><p id="order-product-count" class="help" role="status" hidden></p><div id="order-product-pages" hidden><div class="actions"><button type="button" id="order-products-prev">Productos anteriores</button><button type="button" id="order-products-next">Ver más productos</button></div></div></div><div id="order-lines"></div><div class="order-summary" id="order-summary"></div>${field('Notas del pedido','order-notes')}<div class="form-actions"><button id="save-order" class="primary">Guardar pedido</button></div></form>`);
+  modal('Nuevo pedido',`${isAndroid ? '<form id="quick-order-entry" hidden><button type="submit" formnovalidate></button></form>' : ''}<form id="order-form"><div class="form-grid"><div class="field"><label for="order-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="order-client" required><option value="">Seleccionar cliente…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.discount}% dto.</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div>${field('Fecha','order-date',date(),'date','required')}${deliveryLocationPicker('order-delivery-location')}${field('Dirección de entrega','order-delivery-address','','text','maxlength="250" placeholder="Solo para este pedido"')}${field('Transporte del pedido','order-transport','','text','maxlength="150"')}</div><div class="field"><label for="product-search">Buscar un producto</label><input id="product-search" ${quickFormAttribute} placeholder="Código o descripción…"><div class="actions"><button type="button" id="dictate-order" aria-controls="voice-order-status">🎙 Dictar artículos</button><span class="help" id="voice-order-status" role="status">Decí el código completo, por ejemplo 10015. Después indicá cantidad. También podés decir código 10015, cantidad 2.</span></div><div id="voice-order-editor" hidden><label for="voice-order-text">Texto del dictado (podés corregirlo)</label><div style="display:flex;gap:.4rem;flex-wrap:wrap"><input id="voice-order-text" style="flex:1;min-width:10rem" placeholder="10015" autocomplete="off" maxlength="150"><button type="button" id="voice-order-add">Agregar dictado</button></div></div><button type="button" id="exact-product" hidden></button><select id="add-product" aria-label="Agregar producto" aria-describedby="order-product-count"></select><p id="order-product-count" class="help" role="status" hidden></p><div id="order-product-pages" hidden><div class="actions"><button type="button" id="order-products-prev">Productos anteriores</button><button type="button" id="order-products-next">Ver más productos</button></div></div></div><div id="order-lines"></div><div class="order-summary" id="order-summary"></div>${field('Notas del pedido','order-notes')}<div class="form-actions"><button id="save-order" class="primary">Guardar pedido</button></div></form>`);
   const preview = $('#exact-product');
   const productLookup = buildOrderProductLookup(db.products);
   const exactProduct = productLookup.exact;
@@ -891,19 +904,23 @@ function newOrder(id) {
     if (owner !== companyId || !voiceButton.isConnected || !document.getElementById('order-form')) return;
     const command = parseSpokenOrder(heard);
     if (!command) {
-      voiceStatus.textContent = 'Escuché: «' + heard + '». Corregí el texto: código y cantidad.';
-      revealVoiceText(heard);
+      const bySpokenCode = resolveSpokenCode(heard, exactProduct);
+      if (!bySpokenCode) {
+        voiceStatus.textContent = 'Escuché: «' + heard + '». No encontré un código único. Corregí el código completo.';
+        revealVoiceText(heard);
+        return;
+      }
+      // Same workflow as entering an exact code with Enter: quantity is
+      // selected for the user immediately, never inferred from split digits.
+      lines.push({productId:bySpokenCode.id,code:bySpokenCode.code,name:bySpokenCode.name,price:bySpokenCode.price,qty:1});
+      focusQuantity(lines.length - 1);
+      voiceStatus.textContent = 'Escuché: «' + heard + '». Agregado: ' + bySpokenCode.code + ' · ' + bySpokenCode.name + '. Indicá la cantidad.';
+      voiceText.value = '';
+      voiceEditor.hidden = true;
       return;
     }
     const product = exactProduct(command.code);
     const qty = command.qty;
-    // "100 15" could also be a speech engine spelling the code 10015.
-    // Never choose between two existing codes: ask for the explicit keyword.
-    if (command.shortValue && exactProduct(command.code + command.shortValue) !== undefined) {
-      voiceStatus.textContent = 'El dictado puede corresponder a otro código. Escribí código ' + command.code + ', cantidad ' + qty + ' si era ese artículo.';
-      revealVoiceText(heard);
-      return;
-    }
     if (!product) {
       voiceStatus.textContent = 'Escuché: «' + heard + '». No encontré un código único. No agregué nada.';
       revealVoiceText(heard);
@@ -973,7 +990,7 @@ function newOrder(id) {
       voiceEditor.hidden = true;
       voiceText.value = '';
       voiceButton.textContent = 'Detener dictado';
-      voiceStatus.textContent = 'Escuchando… Decí 123 2 o código 123, cantidad 2.';
+      voiceStatus.textContent = 'Escuchando… Decí el código completo, por ejemplo 10015.';
       recognition.lang = 'es-AR';
       recognition.continuous = false;
       recognition.interimResults = false;
