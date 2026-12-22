@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '57';
+const CRM_VERSION = '58';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -784,6 +784,17 @@ function buildOrderProductLookup(products) {
     search: q=>q ? searchRows.filter(row=>row.text.includes(q)).map(row=>row.product) : products
   };
 }
+// Web Speech on mobile may insert punctuation without the user saying it.
+function parseSpokenOrder(heard) {
+  const phrase = String(heard || '').trim().toLowerCase().replace(/^[¿¡]+|[.!?]+$/g, '').trim();
+  const match = phrase.match(/^(?:(?:c[oó]digo|art[ií]culo|producto)(?:\s*:\s*|\s+))?([a-z0-9_-]+)(?:\s*[,;:]\s*|\s+)(?:cantidad(?:\s+de)?|por|x)(?:\s*:\s*|\s+)([a-záéíóú]+|\d+(?:[.,]\d{1,3})?)$/i);
+  if (!match) return null;
+  const units = {un:1,uno:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12,trece:13,catorce:14,quince:15,dieciseis:16,dieciséis:16,diecisiete:17,dieciocho:18,diecinueve:19,veinte:20};
+  const raw = match[2];
+  const qty = /^\d/.test(raw) ? Number(raw.replace(',', '.')) : units[raw];
+  if (!Number.isFinite(qty) || qty <= 0 || qty > 1000000) return null;
+  return {code:match[1],qty};
+}
 function newOrder(id) {
   const original=id?db.orders.find(o=>o.id===id):null;if(id&&!original)return;
   if(!db.clients.length||(!original&&!db.products.length)){toast('Primero cargá al menos un cliente y un producto.');return;}
@@ -878,27 +889,18 @@ function newOrder(id) {
     recognition.continuous = false;
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
-    const spokenNumber = text => {
-      const normalized = String(text).toLowerCase().trim().replace(',', '.');
-      const numeric = Number(normalized);
-      if (Number.isFinite(numeric)) return numeric;
-      const units = {un:1,uno:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12,trece:13,catorce:14,quince:15,dieciseis:16,dieciséis:16,diecisiete:17,dieciocho:18,diecinueve:19,veinte:20};
-      return units[normalized] ?? NaN;
-    };
     recognition.onresult = event => {
-      if (owner !== companyId || !document.getElementById('order-form')) return;
+      if (owner !== companyId || !voiceButton.isConnected || !document.getElementById('order-form')) return;
       const heard = event.results?.[0]?.[0]?.transcript?.trim() || '';
-      const clean = heard.toLowerCase().replace(/c[oó]digo|art[ií]culo|producto/g,' ').trim();
-      // Formato deliberadamente estricto para evitar asociar una cantidad a otro artículo.
-      const match = clean.match(/^([a-z0-9_-]+)\s+(?:cantidad\s+|por\s+|x\s+)([\w.,áéíóú]+)$/i);
-      if (!match) {
+      const command = parseSpokenOrder(heard);
+      if (!command) {
         voiceStatus.textContent = 'Escuché: «' + heard + '». Repetí: código 123, cantidad 2.';
         return;
       }
-      const product = exactProduct(match[1]);
-      const qty = spokenNumber(match[2]);
-      if (!product || !Number.isFinite(qty) || qty <= 0 || qty > 1000000 || Math.round(qty * 1000) !== qty * 1000) {
-        voiceStatus.textContent = 'Escuché: «' + heard + '». No encontré ese código o la cantidad no es válida. No agregué nada.';
+      const product = exactProduct(command.code);
+      const qty = command.qty;
+      if (!product) {
+        voiceStatus.textContent = 'Escuché: «' + heard + '». No encontré un código único. No agregué nada.';
         return;
       }
       const existing = lines.find(line => line.productId === product.id);

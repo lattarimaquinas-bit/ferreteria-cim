@@ -39,7 +39,7 @@ function setup(original = JSON.stringify(empty)) {
     return nodes.get(selector);
   }
   const context = vm.createContext({
-    localStorage, navigator:{userAgent:'iPad',maxTouchPoints:5}, window:{jspdf:{jsPDF}}, document:{querySelector:node,querySelectorAll:()=>[],addEventListener() {},createElement:()=>({})},
+    localStorage, navigator:{userAgent:'iPad',maxTouchPoints:5}, window:{jspdf:{jsPDF}}, document:{querySelector:node,getElementById:id=>node('#'+id),querySelectorAll:()=>[],addEventListener() {},createElement:()=>({})},
     crypto:webcrypto, TextEncoder, structuredClone, FormData:class {
       constructor(values) { this.values=values; }
       get(key) { return this.values[key] ?? ''; }
@@ -494,4 +494,47 @@ test('guarda un segundo local y ofrece las direcciones del cliente activo sin ca
   assert.equal(JSON.parse(crm.storage.get(bonfigli)).orders.length,0);
   crm.run("testPicker({address:'Otro cliente'});");
   assert.doesNotMatch(sel.innerHTML,/Local alternativo/);
+});
+
+test('dictado admite la puntuación de Siri sin adivinar códigos ni cantidades', () => {
+  const crm=setup();
+  const parse=crm.run('parseSpokenOrder');
+  const parsed=s=>JSON.parse(JSON.stringify(parse(s)));
+  for(const [phrase,code,qty] of [
+    ['Código 123, cantidad 2.','123',2],
+    ['Código: 000123; cantidad: dos.','000123',2],
+    ['artículo A-12, cantidad de 1,5','a-12',1.5],
+    ['producto ABC cantidad veinte','abc',20],
+    ['ABC x 3','abc',3],
+    ['ABC por 2.125','abc',2.125],
+    ['¿Código ABC, cantidad 4?','abc',4]
+  ]) assert.deepEqual(parsed(phrase),{code,qty},phrase);
+  for(const phrase of ['ABC cantidad 0','ABC cantidad -2','ABC cantidad 1,2345','ABC cantidad 1000001','ABC cantidad 1e3','ABC cantidad dos cajas','ABC cantidad 2 ABC cantidad 3','ABC 2','A B C cantidad 2','ABC cantidad cien']) assert.equal(parse(phrase),null,phrase);
+  const lookup=crm.run('buildOrderProductLookup')([{id:'1',code:'ABC'},{id:'2',code:'abc'}]);
+  assert.equal(lookup.exact(parse('ABC, cantidad 2').code),null);
+});
+
+test('dictado procesa resultado móvil, no modifica memoria hasta guardar y rechaza duplicados', () => {
+  const products=[{id:'p1',code:'123',name:'Artículo ficticio',price:10},{id:'p2',code:'DUP',name:'Duplicado A',price:20},{id:'p3',code:'dup',name:'Duplicado B',price:30}];
+  const buyer={id:'c1',name:'Cliente ficticio',phone:'',address:'',notes:'',followup:'',opening:0,discount:0};
+  const initial=JSON.stringify({...empty,products,clients:[buyer]});
+  const crm=setup(initial);
+  crm.run('window.SpeechRecognition=class {constructor(){window.testRecognition=this;} start(){} stop(){this.onend?.();}}; newOrder()');
+  const button=crm.node('#dictate-order'), status=crm.node('#voice-order-status'), lines=crm.node('#order-lines');
+  const recognition=crm.run('window.testRecognition');
+  function dictate(text) {button.onclick();recognition.onresult({results:[[{transcript:text}]]});recognition.onend();}
+  dictate('Código 123, cantidad 2.');
+  assert.match(lines.innerHTML,/value="2" data-qty="0"/);
+  assert.match(status.textContent,/Agregado: 123/);
+  dictate('código 123 cantidad dos');
+  assert.match(lines.innerHTML,/value="4" data-qty="0"/);
+  dictate('DUP, cantidad 8');
+  assert.match(status.textContent,/No encontré un código único/);
+  assert.doesNotMatch(lines.innerHTML,/Duplicado/);
+  dictate('123, cantidad cero');
+  assert.match(lines.innerHTML,/value="4" data-qty="0"/);
+  button.isConnected=false;
+  dictate('123, cantidad 5');
+  assert.match(lines.innerHTML,/value="4" data-qty="0"/);
+  assert.equal(crm.storage.get(bonfigli),initial);
 });
