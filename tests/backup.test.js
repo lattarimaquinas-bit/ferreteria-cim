@@ -521,8 +521,7 @@ test('dictado procesa resultado móvil, no modifica memoria hasta guardar y rech
   const crm=setup(initial);
   crm.run('window.SpeechRecognition=class {constructor(){window.testRecognition=this;} start(){} stop(){this.onend?.();}}; newOrder()');
   const button=crm.node('#dictate-order'), status=crm.node('#voice-order-status'), lines=crm.node('#order-lines');
-  const recognition=crm.run('window.testRecognition');
-  function dictate(text) {button.onclick();recognition.onresult({results:[[{transcript:text}]]});recognition.onend();}
+  function dictate(text) {button.onclick();const recognition=crm.run('window.testRecognition');recognition.onresult({results:[[{transcript:text}]]});recognition.onend();}
   dictate('Código 123, cantidad 2.');
   assert.match(lines.innerHTML,/value="2" data-qty="0"/);
   assert.match(status.textContent,/Agregado: 123/);
@@ -549,8 +548,7 @@ test('dictado corto y editor: acepta 100 15, protege códigos ambiguos y evita d
   assert.deepEqual(JSON.parse(JSON.stringify(parse('Código 100, quince.'))),{code:'100',qty:15,shortValue:'quince'});
   crm.run('window.SpeechRecognition=class {constructor(){window.testRecognition=this;} start(){} stop(){this.onend?.();}}; newOrder()');
   const button=crm.node('#dictate-order'), status=crm.node('#voice-order-status'), lines=crm.node('#order-lines'), editor=crm.node('#voice-order-editor'), input=crm.node('#voice-order-text'), add=crm.node('#voice-order-add');
-  const recognition=crm.run('window.testRecognition');
-  function dictate(text) {button.onclick();recognition.onresult({results:[[{transcript:text}]]});recognition.onend();}
+  function dictate(text) {button.onclick();const recognition=crm.run('window.testRecognition');recognition.onresult({results:[[{transcript:text}]]});recognition.onend();}
   dictate('123 15');
   assert.match(lines.innerHTML,/value="15" data-qty="0"/);
   assert.equal(editor.hidden,true);
@@ -567,8 +565,36 @@ test('dictado corto y editor: acepta 100 15, protege códigos ambiguos y evita d
   assert.equal(editor.hidden,false); assert.equal(input.value,'no reconocido');
   input.value='123 2';add.onclick();
   assert.match(lines.innerHTML,/value="17" data-qty="0"/);
-  button.onclick();recognition.onend();
+  button.onclick();crm.run('window.testRecognition').onend();
   assert.equal(editor.hidden,false);
   assert.match(status.textContent,/No llegó ningún texto/);
+  assert.equal(crm.storage.get(bonfigli),initial);
+});
+
+test('cada dictado inicia un reconocedor nuevo y descarta eventos tardíos', () => {
+  const products=[{id:'p1',code:'100',name:'Artículo 100',price:10},{id:'p2',code:'101',name:'Artículo 101',price:20}];
+  const buyer={id:'c1',name:'Cliente ficticio',phone:'',address:'',notes:'',followup:'',opening:0,discount:0};
+  const initial=JSON.stringify({...empty,products,clients:[buyer]});
+  const crm=setup(initial);
+  crm.run('window.SpeechRecognition=class{constructor(){window.testRecognition=this;} start(){} stop(){}};newOrder()');
+  const button=crm.node('#dictate-order'),lines=crm.node('#order-lines'),status=crm.node('#voice-order-status');
+  button.onclick();
+  const first=crm.run('window.testRecognition');
+  first.onresult({results:[[{transcript:'100 15'}]]});
+  assert.match(lines.innerHTML,/value="15" data-qty="0"/);
+  assert.match(button.textContent,/Dictar otro/);
+  button.onclick();
+  const second=crm.run('window.testRecognition');
+  assert.notEqual(first,second);
+  // Old end/result callbacks must not reset or mutate the new session.
+  first.onend();first.onresult({results:[[{transcript:'100 15'}]]});
+  assert.equal(button.textContent,'Detener dictado');
+  assert.match(lines.innerHTML,/value="15" data-qty="0"/);
+  second.onresult({results:[[{transcript:'100 15'}]]});
+  assert.match(lines.innerHTML,/value="30" data-qty="0"/);
+  assert.match(status.textContent,/total en línea: 30/);
+  button.onclick();
+  crm.run('window.testRecognition').onresult({results:[[{transcript:'101 5'}]]});
+  assert.match(lines.innerHTML,/value="5" data-qty="1"/);
   assert.equal(crm.storage.get(bonfigli),initial);
 });

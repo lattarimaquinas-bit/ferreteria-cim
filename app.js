@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '59';
+const CRM_VERSION = '60';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -882,7 +882,7 @@ function newOrder(id) {
   const voiceStatus = $('#voice-order-status');
   const voiceEditor = $('#voice-order-editor'), voiceText = $('#voice-order-text'), voiceAdd = $('#voice-order-add');
   const SpeechEngine = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let voiceListening = false, voiceFinished = false;
+  let voiceListening = false, voiceSession = null;
   function revealVoiceText(heard) {
     voiceText.value = heard;
     voiceEditor.hidden = false;
@@ -913,7 +913,7 @@ function newOrder(id) {
     if (existing) existing.qty = Math.round((existing.qty + qty) * 1000) / 1000;
     else lines.push({productId:product.id,code:product.code,name:product.name,price:product.price,qty});
     draw();
-    voiceStatus.textContent = 'Escuché: «' + heard + '». Agregado: ' + product.code + ' · ' + product.name + ' · cantidad ' + qty + '. Revisá antes de guardar.';
+    voiceStatus.textContent = 'Escuché: «' + heard + '». Agregado: ' + product.code + ' · ' + product.name + ' · cantidad ' + qty + (existing ? ' (total en línea: ' + existing.qty + ')' : '') + '. Revisá antes de guardar.';
     voiceText.value = '';
     voiceEditor.hidden = true;
   }
@@ -932,50 +932,72 @@ function newOrder(id) {
     voiceStatus.textContent = 'El micrófono del navegador no está disponible. Podés usar el dictado del teclado en este campo.';
     revealVoiceText('');
   } else {
-    const recognition = new SpeechEngine();
-    recognition.lang = 'es-AR';
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-    recognition.onresult = event => {
-      if (voiceFinished || owner !== companyId || !voiceButton.isConnected) return;
-      voiceFinished = true;
-      const heard = event.results?.[0]?.[0]?.transcript?.trim() || '';
-      acceptVoiceText(heard);
-    };
-    recognition.onerror = event => {
-      if (voiceFinished || !voiceButton.isConnected) return;
-      const kind = event.error === 'not-allowed' ? 'Permiso del micrófono denegado.' : 'No se pudo reconocer el dictado.';
-      voiceFinished = true;
-      voiceStatus.textContent = kind + ' Podés usar el dictado del teclado en el campo de texto.';
-      revealVoiceText('');
-    };
-    recognition.onend = () => {
+    // Recreate the recognizer per tap. Some mobile engines do not reliably
+    // restart a previous instance or deliver its final end event promptly.
+    function finishVoice(session) {
+      if (voiceSession !== session) return false;
+      clearTimeout(session.timer);
+      voiceSession = null;
       voiceListening = false;
-      if (!voiceButton.isConnected) return;
-      voiceButton.textContent = '🎙 Dictar artículos';
-      if (!voiceFinished) {
-        voiceFinished = true;
-        voiceStatus.textContent = 'No llegó ningún texto del micrófono. Podés usar el dictado del teclado en el campo.';
-        revealVoiceText('');
+      if (voiceButton.isConnected) {
+        voiceButton.disabled = false;
+        voiceButton.textContent = '🎙 Dictar otro artículo';
       }
-    };
+      return true;
+    }
+    function noVoiceText(session, message) {
+      if (!finishVoice(session) || !voiceButton.isConnected || owner !== companyId) return;
+      voiceStatus.textContent = message;
+      revealVoiceText('');
+    }
     voiceButton.onclick = () => {
-      if (voiceListening) { recognition.stop(); return; }
+      if (voiceListening && voiceSession) {
+        const session = voiceSession;
+        voiceButton.textContent = 'Procesando dictado…';
+        voiceButton.disabled = true;
+        // A stopped recognition can fail to emit end on some mobile engines.
+        session.timer = setTimeout(() => {
+          noVoiceText(session, 'No llegó ningún texto del micrófono. Probá otro dictado o usá el teclado.');
+          try { session.recognition.abort?.(); } catch {}
+        }, 10000);
+        try { session.recognition.stop(); }
+        catch { noVoiceText(session, 'No se pudo terminar el dictado. Probá de nuevo.'); }
+        return;
+      }
+      let recognition;
+      try { recognition = new SpeechEngine(); }
+      catch { voiceStatus.textContent = 'No se pudo iniciar el micrófono. Usá el dictado del teclado.'; revealVoiceText(''); return; }
+      const session = {recognition,timer:null};
+      voiceSession = session;
       voiceListening = true;
-      voiceFinished = false;
       voiceEditor.hidden = true;
       voiceText.value = '';
       voiceButton.textContent = 'Detener dictado';
       voiceStatus.textContent = 'Escuchando… Decí 123 2 o código 123, cantidad 2.';
+      recognition.lang = 'es-AR';
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.onresult = event => {
+        if (voiceSession !== session || owner !== companyId || !voiceButton.isConnected) return;
+        const index = event.resultIndex ?? 0;
+        const result = event.results?.[index];
+        if (result?.isFinal === false) return;
+        const heard = result?.[0]?.transcript?.trim() || '';
+        // Release the button even if Safari never emits onend.
+        if (!finishVoice(session)) return;
+        try { recognition.stop(); } catch {}
+        acceptVoiceText(heard);
+      };
+      recognition.onerror = event => {
+        const kind = event.error === 'not-allowed' ? 'Permiso del micrófono denegado.' : 'No se pudo reconocer el dictado.';
+        noVoiceText(session, kind + ' Podés usar el dictado del teclado en el campo de texto.');
+      };
+      recognition.onend = () => {
+        noVoiceText(session, 'No llegó ningún texto del micrófono. Podés usar el dictado del teclado en el campo.');
+      };
       try { recognition.start(); }
-      catch (error) {
-        voiceListening = false;
-        voiceFinished = true;
-        voiceButton.textContent = '🎙 Dictar artículos';
-        voiceStatus.textContent = 'No se pudo iniciar el micrófono. Podés usar el dictado del teclado.';
-        revealVoiceText('');
-      }
+      catch { noVoiceText(session, 'No se pudo iniciar el micrófono. Podés usar el dictado del teclado.'); }
     };
   }
   preview.onclick = () => addExactProduct();
