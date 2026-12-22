@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '58';
+const CRM_VERSION = '59';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -787,13 +787,15 @@ function buildOrderProductLookup(products) {
 // Web Speech on mobile may insert punctuation without the user saying it.
 function parseSpokenOrder(heard) {
   const phrase = String(heard || '').trim().toLowerCase().replace(/^[¿¡]+|[.!?]+$/g, '').trim();
-  const match = phrase.match(/^(?:(?:c[oó]digo|art[ií]culo|producto)(?:\s*:\s*|\s+))?([a-z0-9_-]+)(?:\s*[,;:]\s*|\s+)(?:cantidad(?:\s+de)?|por|x)(?:\s*:\s*|\s+)([a-záéíóú]+|\d+(?:[.,]\d{1,3})?)$/i);
+  const explicit = phrase.match(/^(?:(?:c[oó]digo|art[ií]culo|producto)(?:\s*:\s*|\s+))?([a-z0-9_-]+)(?:\s*[,;:]\s*|\s+)(?:cantidad(?:\s+de)?|por|x)(?:\s*:\s*|\s+)([a-záéíóú]+|\d+(?:[.,]\d{1,3})?)$/i);
+  const short = !explicit && phrase.match(/^(?:(?:c[oó]digo|art[ií]culo|producto)(?:\s*:\s*|\s+))?([a-z0-9_-]+)(?:\s*[,;:]\s+|\s+)([a-záéíóú]+|\d+(?:[.,]\d{1,3})?)$/i);
+  const match = explicit || short;
   if (!match) return null;
   const units = {un:1,uno:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12,trece:13,catorce:14,quince:15,dieciseis:16,dieciséis:16,diecisiete:17,dieciocho:18,diecinueve:19,veinte:20};
   const raw = match[2];
   const qty = /^\d/.test(raw) ? Number(raw.replace(',', '.')) : units[raw];
   if (!Number.isFinite(qty) || qty <= 0 || qty > 1000000) return null;
-  return {code:match[1],qty};
+  return short ? {code:match[1],qty,shortValue:raw} : {code:match[1],qty};
 }
 function newOrder(id) {
   const original=id?db.orders.find(o=>o.id===id):null;if(id&&!original)return;
@@ -807,7 +809,7 @@ function newOrder(id) {
     (/Linux/i.test(platform || navigator.userAgent) && navigator.maxTouchPoints > 0 &&
       window.matchMedia('(any-pointer: coarse)').matches);
   const quickFormAttribute = isAndroid ? 'form="quick-order-entry"' : '';
-  modal('Nuevo pedido',`${isAndroid ? '<form id="quick-order-entry" hidden><button type="submit" formnovalidate></button></form>' : ''}<form id="order-form"><div class="form-grid"><div class="field"><label for="order-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="order-client" required><option value="">Seleccionar cliente…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.discount}% dto.</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div>${field('Fecha','order-date',date(),'date','required')}${deliveryLocationPicker('order-delivery-location')}${field('Dirección de entrega','order-delivery-address','','text','maxlength="250" placeholder="Solo para este pedido"')}${field('Transporte del pedido','order-transport','','text','maxlength="150"')}</div><div class="field"><label for="product-search">Buscar un producto</label><input id="product-search" ${quickFormAttribute} placeholder="Código o descripción…"><div class="actions"><button type="button" id="dictate-order" aria-controls="voice-order-status">🎙 Dictar artículos</button><span class="help" id="voice-order-status" role="status">Decí: código 123, cantidad 2. Revisá antes de guardar.</span></div><button type="button" id="exact-product" hidden></button><select id="add-product" aria-label="Agregar producto" aria-describedby="order-product-count"></select><p id="order-product-count" class="help" role="status" hidden></p><div id="order-product-pages" hidden><div class="actions"><button type="button" id="order-products-prev">Productos anteriores</button><button type="button" id="order-products-next">Ver más productos</button></div></div></div><div id="order-lines"></div><div class="order-summary" id="order-summary"></div>${field('Notas del pedido','order-notes')}<div class="form-actions"><button id="save-order" class="primary">Guardar pedido</button></div></form>`);
+  modal('Nuevo pedido',`${isAndroid ? '<form id="quick-order-entry" hidden><button type="submit" formnovalidate></button></form>' : ''}<form id="order-form"><div class="form-grid"><div class="field"><label for="order-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="order-client" required><option value="">Seleccionar cliente…</option>${db.clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.discount}% dto.</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente por nombre" placeholder="Escribí parte del nombre…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div>${field('Fecha','order-date',date(),'date','required')}${deliveryLocationPicker('order-delivery-location')}${field('Dirección de entrega','order-delivery-address','','text','maxlength="250" placeholder="Solo para este pedido"')}${field('Transporte del pedido','order-transport','','text','maxlength="150"')}</div><div class="field"><label for="product-search">Buscar un producto</label><input id="product-search" ${quickFormAttribute} placeholder="Código o descripción…"><div class="actions"><button type="button" id="dictate-order" aria-controls="voice-order-status">🎙 Dictar artículos</button><span class="help" id="voice-order-status" role="status">Decí: 123 2 o código 123, cantidad 2. Revisá antes de guardar.</span></div><div id="voice-order-editor" hidden><label for="voice-order-text">Texto del dictado (podés corregirlo)</label><div style="display:flex;gap:.4rem;flex-wrap:wrap"><input id="voice-order-text" style="flex:1;min-width:10rem" placeholder="123 2" autocomplete="off" maxlength="150"><button type="button" id="voice-order-add">Agregar dictado</button></div></div><button type="button" id="exact-product" hidden></button><select id="add-product" aria-label="Agregar producto" aria-describedby="order-product-count"></select><p id="order-product-count" class="help" role="status" hidden></p><div id="order-product-pages" hidden><div class="actions"><button type="button" id="order-products-prev">Productos anteriores</button><button type="button" id="order-products-next">Ver más productos</button></div></div></div><div id="order-lines"></div><div class="order-summary" id="order-summary"></div>${field('Notas del pedido','order-notes')}<div class="form-actions"><button id="save-order" class="primary">Guardar pedido</button></div></form>`);
   const preview = $('#exact-product');
   const productLookup = buildOrderProductLookup(db.products);
   const exactProduct = productLookup.exact;
@@ -878,11 +880,57 @@ function newOrder(id) {
   // El navegador solicita permiso del micrófono; los resultados pueden contener errores.
   const voiceButton = $('#dictate-order');
   const voiceStatus = $('#voice-order-status');
+  const voiceEditor = $('#voice-order-editor'), voiceText = $('#voice-order-text'), voiceAdd = $('#voice-order-add');
   const SpeechEngine = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let voiceListening = false;
+  let voiceListening = false, voiceFinished = false;
+  function revealVoiceText(heard) {
+    voiceText.value = heard;
+    voiceEditor.hidden = false;
+  }
+  function acceptVoiceText(heard) {
+    if (owner !== companyId || !voiceButton.isConnected || !document.getElementById('order-form')) return;
+    const command = parseSpokenOrder(heard);
+    if (!command) {
+      voiceStatus.textContent = 'Escuché: «' + heard + '». Corregí el texto: código y cantidad.';
+      revealVoiceText(heard);
+      return;
+    }
+    const product = exactProduct(command.code);
+    const qty = command.qty;
+    // "100 15" could also be a speech engine spelling the code 10015.
+    // Never choose between two existing codes: ask for the explicit keyword.
+    if (command.shortValue && exactProduct(command.code + command.shortValue) !== undefined) {
+      voiceStatus.textContent = 'El dictado puede corresponder a otro código. Escribí código ' + command.code + ', cantidad ' + qty + ' si era ese artículo.';
+      revealVoiceText(heard);
+      return;
+    }
+    if (!product) {
+      voiceStatus.textContent = 'Escuché: «' + heard + '». No encontré un código único. No agregué nada.';
+      revealVoiceText(heard);
+      return;
+    }
+    const existing = lines.find(line => line.productId === product.id);
+    if (existing) existing.qty = Math.round((existing.qty + qty) * 1000) / 1000;
+    else lines.push({productId:product.id,code:product.code,name:product.name,price:product.price,qty});
+    draw();
+    voiceStatus.textContent = 'Escuché: «' + heard + '». Agregado: ' + product.code + ' · ' + product.name + ' · cantidad ' + qty + '. Revisá antes de guardar.';
+    voiceText.value = '';
+    voiceEditor.hidden = true;
+  }
+  voiceAdd.onclick = () => {
+    if (voiceListening || voiceEditor.hidden) return;
+    acceptVoiceText(voiceText.value.trim());
+  };
+  voiceText.onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      voiceAdd.onclick();
+    }
+  };
   if (!SpeechEngine) {
     voiceButton.disabled = true;
-    voiceStatus.textContent = 'El dictado no está disponible en este navegador. Podés seguir cargando con código y Enter.';
+    voiceStatus.textContent = 'El micrófono del navegador no está disponible. Podés usar el dictado del teclado en este campo.';
+    revealVoiceText('');
   } else {
     const recognition = new SpeechEngine();
     recognition.lang = 'es-AR';
@@ -890,43 +938,43 @@ function newOrder(id) {
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
     recognition.onresult = event => {
-      if (owner !== companyId || !voiceButton.isConnected || !document.getElementById('order-form')) return;
+      if (voiceFinished || owner !== companyId || !voiceButton.isConnected) return;
+      voiceFinished = true;
       const heard = event.results?.[0]?.[0]?.transcript?.trim() || '';
-      const command = parseSpokenOrder(heard);
-      if (!command) {
-        voiceStatus.textContent = 'Escuché: «' + heard + '». Repetí: código 123, cantidad 2.';
-        return;
-      }
-      const product = exactProduct(command.code);
-      const qty = command.qty;
-      if (!product) {
-        voiceStatus.textContent = 'Escuché: «' + heard + '». No encontré un código único. No agregué nada.';
-        return;
-      }
-      const existing = lines.find(line => line.productId === product.id);
-      if (existing) existing.qty = Math.round((existing.qty + qty) * 1000) / 1000;
-      else lines.push({productId:product.id,code:product.code,name:product.name,price:product.price,qty});
-      draw();
-      voiceStatus.textContent = 'Agregado: ' + product.code + ' · ' + product.name + ' · cantidad ' + qty + '. Revisá las líneas antes de guardar.';
+      acceptVoiceText(heard);
     };
     recognition.onerror = event => {
+      if (voiceFinished || !voiceButton.isConnected) return;
       const kind = event.error === 'not-allowed' ? 'Permiso del micrófono denegado.' : 'No se pudo reconocer el dictado.';
-      voiceStatus.textContent = kind + ' Podés cargar el código manualmente.';
+      voiceFinished = true;
+      voiceStatus.textContent = kind + ' Podés usar el dictado del teclado en el campo de texto.';
+      revealVoiceText('');
     };
     recognition.onend = () => {
       voiceListening = false;
-      if (voiceButton.isConnected) voiceButton.textContent = '🎙 Dictar artículos';
+      if (!voiceButton.isConnected) return;
+      voiceButton.textContent = '🎙 Dictar artículos';
+      if (!voiceFinished) {
+        voiceFinished = true;
+        voiceStatus.textContent = 'No llegó ningún texto del micrófono. Podés usar el dictado del teclado en el campo.';
+        revealVoiceText('');
+      }
     };
     voiceButton.onclick = () => {
       if (voiceListening) { recognition.stop(); return; }
       voiceListening = true;
+      voiceFinished = false;
+      voiceEditor.hidden = true;
+      voiceText.value = '';
       voiceButton.textContent = 'Detener dictado';
-      voiceStatus.textContent = 'Escuchando… Decí: código 123, cantidad 2.';
+      voiceStatus.textContent = 'Escuchando… Decí 123 2 o código 123, cantidad 2.';
       try { recognition.start(); }
       catch (error) {
         voiceListening = false;
+        voiceFinished = true;
         voiceButton.textContent = '🎙 Dictar artículos';
-        voiceStatus.textContent = 'No se pudo iniciar el micrófono. Probá ingresando el código con Enter.';
+        voiceStatus.textContent = 'No se pudo iniciar el micrófono. Podés usar el dictado del teclado.';
+        revealVoiceText('');
       }
     };
   }

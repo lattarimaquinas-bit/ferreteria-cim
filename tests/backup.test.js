@@ -509,7 +509,7 @@ test('dictado admite la puntuación de Siri sin adivinar códigos ni cantidades'
     ['ABC por 2.125','abc',2.125],
     ['¿Código ABC, cantidad 4?','abc',4]
   ]) assert.deepEqual(parsed(phrase),{code,qty},phrase);
-  for(const phrase of ['ABC cantidad 0','ABC cantidad -2','ABC cantidad 1,2345','ABC cantidad 1000001','ABC cantidad 1e3','ABC cantidad dos cajas','ABC cantidad 2 ABC cantidad 3','ABC 2','A B C cantidad 2','ABC cantidad cien']) assert.equal(parse(phrase),null,phrase);
+  for(const phrase of ['ABC cantidad 0','ABC cantidad -2','ABC cantidad 1,2345','ABC cantidad 1000001','ABC cantidad 1e3','ABC cantidad dos cajas','ABC cantidad 2 ABC cantidad 3','A B C cantidad 2','ABC cantidad cien']) assert.equal(parse(phrase),null,phrase);
   const lookup=crm.run('buildOrderProductLookup')([{id:'1',code:'ABC'},{id:'2',code:'abc'}]);
   assert.equal(lookup.exact(parse('ABC, cantidad 2').code),null);
 });
@@ -536,5 +536,39 @@ test('dictado procesa resultado móvil, no modifica memoria hasta guardar y rech
   button.isConnected=false;
   dictate('123, cantidad 5');
   assert.match(lines.innerHTML,/value="4" data-qty="0"/);
+  assert.equal(crm.storage.get(bonfigli),initial);
+});
+
+test('dictado corto y editor: acepta 100 15, protege códigos ambiguos y evita duplicar', () => {
+  const products=[{id:'p1',code:'100',name:'Artículo 100',price:10},{id:'p2',code:'10015',name:'Artículo 10015',price:99},{id:'p3',code:'123',name:'Artículo 123',price:20}];
+  const buyer={id:'c1',name:'Cliente ficticio',phone:'',address:'',notes:'',followup:'',opening:0,discount:0};
+  const initial=JSON.stringify({...empty,products,clients:[buyer]});
+  const crm=setup(initial);
+  const parse=crm.run('parseSpokenOrder');
+  assert.deepEqual(JSON.parse(JSON.stringify(parse('100 15'))),{code:'100',qty:15,shortValue:'15'});
+  assert.deepEqual(JSON.parse(JSON.stringify(parse('Código 100, quince.'))),{code:'100',qty:15,shortValue:'quince'});
+  crm.run('window.SpeechRecognition=class {constructor(){window.testRecognition=this;} start(){} stop(){this.onend?.();}}; newOrder()');
+  const button=crm.node('#dictate-order'), status=crm.node('#voice-order-status'), lines=crm.node('#order-lines'), editor=crm.node('#voice-order-editor'), input=crm.node('#voice-order-text'), add=crm.node('#voice-order-add');
+  const recognition=crm.run('window.testRecognition');
+  function dictate(text) {button.onclick();recognition.onresult({results:[[{transcript:text}]]});recognition.onend();}
+  dictate('123 15');
+  assert.match(lines.innerHTML,/value="15" data-qty="0"/);
+  assert.equal(editor.hidden,true);
+  add.onclick(); assert.match(lines.innerHTML,/value="15" data-qty="0"/);
+  dictate('100 15');
+  assert.match(status.textContent,/otro código/);
+  assert.equal(input.value,'100 15');
+  assert.equal(editor.hidden,false);
+  assert.doesNotMatch(lines.innerHTML,/Artículo 100</);
+  input.value='código 100 cantidad 15';
+  add.onclick(); assert.match(lines.innerHTML,/Artículo 100</);
+  assert.equal(editor.hidden,true);
+  dictate('no reconocido');
+  assert.equal(editor.hidden,false); assert.equal(input.value,'no reconocido');
+  input.value='123 2';add.onclick();
+  assert.match(lines.innerHTML,/value="17" data-qty="0"/);
+  button.onclick();recognition.onend();
+  assert.equal(editor.hidden,false);
+  assert.match(status.textContent,/No llegó ningún texto/);
   assert.equal(crm.storage.get(bonfigli),initial);
 });
