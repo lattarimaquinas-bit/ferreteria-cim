@@ -40,3 +40,16 @@ test('los movimientos anteriores sin condiciones no se recalculan; no se acepta 
   data.payments.push(pago('P1',400000,'2026-12-12','payment',5));
   assert.equal(ctx.commissionModeLocked(data),true);
 });
+
+test('carga masiva: previsualiza nuevas tasas y reemplazos sin modificar clientes',()=>{
+  const clients=[{id:'a',commissionRate:5},{id:'b'},{id:'c',commissionRate:6}];
+  const snapshot=JSON.stringify(clients);
+  const all=ctx.bulkCommissionPlan(clients,6,'all');
+  assert.equal(all.changing,2);assert.equal(all.added,1);assert.equal(all.replaced,1);
+  assert.deepEqual([...all.ids],['a','b']);
+  const missing=ctx.bulkCommissionPlan(clients,8,'missing');
+  assert.deepEqual([...missing.ids],['b']);
+  assert.equal(JSON.stringify(clients),snapshot);
+  assert.throws(()=>ctx.bulkCommissionPlan(clients,101,'all'));
+  assert.throws(()=>ctx.bulkCommissionPlan(clients,5,'invalid'));
+});

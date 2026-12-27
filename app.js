@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '62';
+const CRM_VERSION = '63';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -255,12 +255,12 @@ function render() {
     root.insertAdjacentHTML('beforeend', zoneDebtPanel());
   }
   if (view === 'clientes') {
-    root.innerHTML = `<section class="panel"><div class="toolbar"><input id="search" placeholder="Buscar nombre, teléfono, CUIT o zona…" aria-label="Buscar clientes"><button data-action="client">+ Nuevo cliente</button></div><div class="field"><label for="zone-filter">Zona</label><select id="zone-filter"><option value="">Todas las zonas</option>${[...new Set(db.clients.map(c=>c.zone||'').filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es')).map(zone=>`<option value="${esc(zone)}">${esc(zone)}</option>`).join('')}</select></div><div id="results"></div></section>`;
+    root.innerHTML = `<section class="panel"><div class="toolbar"><input id="search" placeholder="Buscar nombre, teléfono, CUIT o zona…" aria-label="Buscar clientes"><button data-action="client">+ Nuevo cliente</button><button type="button" data-action="bulk-commission">Comisión masiva</button></div><div class="field"><label for="zone-filter">Zona</label><select id="zone-filter"><option value="">Todas las zonas</option>${[...new Set(db.clients.map(c=>c.zone||'').filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es')).map(zone=>`<option value="${esc(zone)}">${esc(zone)}</option>`).join('')}</select></div><div id="results"></div></section>`;
     if (companyId==='3' && !db.clients.length && !storageBlocked) {
       $('.toolbar',root).insertAdjacentHTML('beforeend','<button type="button" id="copy-dimafe-clients">Copiar clientes de Dimafe</button>');
       $('#copy-dimafe-clients').onclick=previewDimafeClientCopy;
     }
-    const update = () => { const q = $('#search').value.toLowerCase(),zone=$('#zone-filter').value; const clients = db.clients.filter(c=>clientSearch(c).includes(q)&&(!zone||c.zone===zone)); $('#results').innerHTML = table(['Cliente','Teléfono','Descuento','Saldo',''],clients.map(c=>`<tr><td>${clientButton(c)}</td><td>${esc(c.phone || '—')}</td><td><span class="badge">${c.discount}%</span></td><td>${money(balance(c.id))}</td><td><button class="link" data-payment="${esc(c.id)}">Registrar pago</button></td></tr>`).join(''),'No hay clientes para mostrar. Podés agregar uno o importarlo desde Excel.'); }; $('#search').oninput = update;$('#zone-filter').onchange=update; update();
+    const update = () => { const q = $('#search').value.toLowerCase(),zone=$('#zone-filter').value; const clients = db.clients.filter(c=>clientSearch(c).includes(q)&&(!zone||c.zone===zone)); $('#results').innerHTML = table(['Cliente','Teléfono','Descuento','Comisión','Saldo',''],clients.map(c=>`<tr><td>${clientButton(c)}</td><td>${esc(c.phone || '—')}</td><td><span class="badge">${c.discount}%</span></td><td>${isCommissionRate(c.commissionRate)?esc(c.commissionRate)+' %':'Sin definir'}</td><td>${money(balance(c.id))}</td><td><button class="link" data-payment="${esc(c.id)}">Registrar pago</button></td></tr>`).join(''),'No hay clientes para mostrar. Podés agregar uno o importarlo desde Excel.'); }; $('#search').oninput = update;$('#zone-filter').onchange=update; update();
   }
   if (view === 'productos') {
     root.innerHTML = `<section class="panel"><div class="toolbar"><input id="search" placeholder="Buscar por código o descripción…" aria-label="Buscar productos"><button data-action="product">+ Nuevo producto</button></div><div id="results"></div></section>`;
@@ -1850,7 +1850,7 @@ document.addEventListener('click',e=>{
   if(b.dataset.invoice)editInvoice(b.dataset.invoice);
   if(b.dataset.action==='invoice')editInvoice();
   if(b.dataset.action==='account-payment')chooseAccountPayment();
-  const action=b.dataset.action;if(action==='client')editClient();if(action==='product')editProduct();if(action==='import'){view='datos';render();}if(action==='orders'){view='pedidos';render();}
+  const action=b.dataset.action;if(action==='client')editClient();if(action==='bulk-commission')bulkCommissionForm();if(action==='product')editProduct();if(action==='import'){view='datos';render();}if(action==='orders'){view='pedidos';render();}
 });
 $('#company-select').onchange=e=>switchCompany(e.target.value);
 $('#rename-company').onclick=renameCompany;
