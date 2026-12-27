@@ -101,6 +101,15 @@ function isCommissionRate(value) {
   return Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
+function commissionModeLabel(mode) {
+  return mode==='invoice'?'Sobre facturado':mode==='payment'?'Sobre cobrado':'Modalidad sin definir';
+}
+
+function commissionModeLocked(data) {
+  return [...(data.invoices||[]),...data.payments.filter(p=>!p.voidedAt)]
+    .some(m=>m.commission?.rate>0);
+}
+
 function commissionTerms(customer) {
   if (!db.commissionMode || !isCommissionRate(customer?.commissionRate)) return undefined;
   return {mode:db.commissionMode, rate:customer.commissionRate};
@@ -124,13 +133,23 @@ function periodCommissionRows(data, from, through) {
 function renderCommissionPeriod(root) {
   root.insertAdjacentHTML('afterbegin', `<section class="panel"><h2>Liquidación por período</h2>
     <label>Modalidad de esta empresa <select id="fee-mode"><option value="" disabled>Seleccionar…</option><option value="invoice">Sobre facturado</option><option value="payment">Sobre cobrado</option></select></label>
-    <p class="help">Configurá la modalidad y el porcentaje en la ficha de cada cliente antes de registrar movimientos. La liquidación incluye los movimientos registrados con esas condiciones.</p>
+    <p class="help">Configurá la modalidad de la empresa y el porcentaje en la ficha de cada cliente antes de registrar movimientos. Se conserva la tasa de cada factura o pago nuevo. Las operaciones antiguas sin tasa guardada no se incluyen automáticamente.</p>
+    <p class="help" id="fee-mode-help"></p>
     <div class="form-grid">${field('Desde','fee-from',date().slice(0,8)+'01','date')}${field('Hasta','fee-through',date(),'date')}</div>
     <div id="fee-results" aria-live="polite"></div></section>`);
   const mode = $('#fee-mode');
   mode.value = db.commissionMode || '';
+  const locked = commissionModeLocked(db) && Boolean(db.commissionMode);
+  mode.disabled = locked;
+  $('#fee-mode-help').textContent=locked
+    ? 'La modalidad está protegida porque ya hay movimientos con comisión. Así no se vuelve a liquidar un cobro de una factura comisionada.'
+    : 'Sobre facturado: fecha de emisión. Sobre cobrado: fecha de recepción del pago, por el total registrado, cualquiera sea el medio.';
   mode.onchange = () => {
-    if (!commit(next => { next.commissionMode = mode.value; })) mode.value = db.commissionMode || '';
+    if (locked || !['invoice','payment'].includes(mode.value) ||
+        !commit(next => { next.commissionMode = mode.value; })) {
+      mode.value = db.commissionMode || '';
+    }
+    refresh();
   };
   function refresh() {
     const from = $('#fee-from').value, through = $('#fee-through').value;
@@ -141,7 +160,13 @@ function renderCommissionPeriod(root) {
     }
     const rows = periodCommissionRows(db,from,through);
     const body = rows.map(({movement:m,reference,fee}) => `<tr><td>${prettyDate(m.date)}</td><td>${esc(reference)}</td><td>${esc(client(m.clientId)?.name || m.receipt?.clientName || '')}</td><td>${money(m.amount)}</td><td>${m.commission.rate}%</td><td>${money(fee)}</td></tr>`).join('');
-    target.innerHTML = table(['Fecha','Movimiento','Cliente','Base','Tasa','Comisión'],body,'Sin comisiones en este período.') + `<p><strong>Total del período: ${money(round(rows.reduce((sum,r) => sum + r.fee,0)))}</strong></p>`;
+    const invoiceFees=round(rows.filter(r=>r.movement.commission.mode==='invoice').reduce((sum,r)=>sum+r.fee,0));
+    const paymentFees=round(rows.filter(r=>r.movement.commission.mode==='payment').reduce((sum,r)=>sum+r.fee,0));
+    const unconfigured=(db.commissionMode==='invoice'?db.invoices||[]:db.commissionMode==='payment'?db.payments.filter(p=>!p.voidedAt):[])
+      .filter(m=>!m.commission&&(!from||m.date>=from)&&(!through||m.date<=through)).length;
+    target.innerHTML = `<div class="cards"><div class="card"><small>Comisión sobre facturado</small><div class="value">${money(invoiceFees)}</div></div><div class="card"><small>Comisión sobre cobrado</small><div class="value">${money(paymentFees)}</div></div><div class="card accent"><small>Total del período</small><div class="value">${money(round(invoiceFees+paymentFees))}</div></div></div>`
+      + table(['Fecha','Movimiento','Cliente','Base','Tasa','Comisión'],body,'Sin comisiones en este período.')
+      + (unconfigured ? `<p class="help">${unconfigured} movimiento(s) del período sin condiciones de comisión guardadas. No se suman.</p>` : '');
   }
   $('#fee-from').oninput = $('#fee-through').oninput = refresh;
   refresh();
