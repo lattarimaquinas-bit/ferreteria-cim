@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '61';
+const CRM_VERSION = '62';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -199,7 +199,7 @@ function zoneDebtPanel() {
 function invoiceRows(invoices,today=date()) {
   return invoices.map(i=>{
     const days=daysOverdue(i.due,today),late=i.pending>0&&days>0, dueToday=i.pending>0&&i.due===today;
-    return `<tr class="${late?'invoice-overdue':''}"><td><button data-invoice="${esc(i.id)}">${esc(i.number)}</button><br>${esc(client(i.clientId)?.name)}</td><td>${money(i.amount)}</td><td>${money(i.pending)}</td><td>${prettyDate(i.date)}</td><td>${prettyDate(i.due)}</td><td>${i.pending===0?'—':`${days} día${Math.abs(days)===1?'':'s'}`}</td><td><span class="badge ${late?'overdue-alert':dueToday?'invoice-due-today':i.pending>0?'invoice-current':''}">${i.pending===0?'Pagada':late?'Vencida':dueToday?'Vence hoy':i.paid>0?'Pago parcial':'Pendiente'}</span></td></tr>`;
+    return `<tr class="${late?'invoice-overdue':''}"><td><button data-invoice="${esc(i.id)}">${esc(i.number)}</button>${i.commission ? `<br><small>Comisión ${i.commission.mode==="payment"?"prevista":"sobre factura"}: ${money(round(i.amount*i.commission.rate/100))}</small>` : ""}<br>${esc(client(i.clientId)?.name)}</td><td>${money(i.amount)}</td><td>${money(i.pending)}</td><td>${prettyDate(i.date)}</td><td>${prettyDate(i.due)}</td><td>${i.pending===0?'—':`${days} día${Math.abs(days)===1?'':'s'}`}</td><td><span class="badge ${late?'overdue-alert':dueToday?'invoice-due-today':i.pending>0?'invoice-current':''}">${i.pending===0?'Pagada':late?'Vencida':dueToday?'Vence hoy':i.paid>0?'Pago parcial':'Pendiente'}</span></td></tr>`;
   }).join('');
 }
 const invoiceHeaders=['Factura / cliente','Importe','Pendiente','Emisión','Vencimiento','Días al vencimiento / atraso','Estado'];
@@ -311,10 +311,18 @@ function editClient(id) {
   $('#client-form .form-grid').insertAdjacentHTML('beforeend',field('Email (opcional)','email',c.email||'','email','maxlength="254" autocomplete="email" placeholder="cliente@ejemplo.com"'));
   $('#client-form .form-grid').insertAdjacentHTML('beforeend',field('Plazo de pago (días corridos)','payment-term',c.paymentTermDays,'number',`min="0" max="${MAX_PAYMENT_TERM_DAYS}" step="1" aria-describedby="payment-term-help"`));
   $('#client-form .form-grid').insertAdjacentHTML('afterend','<p class="help" id="payment-term-help">0 días indica contado. Dejalo vacío para cargar el vencimiento manualmente.</p>');
+  $('#client-form .form-grid').insertAdjacentHTML('beforeend',field('Comisión (%)','client-fee',c.commissionRate ?? '','number','min="0" max="100" step="0.01" aria-describedby="client-fee-help"'));
+  $('#client-form .form-grid').insertAdjacentHTML('afterend','<p class="help" id="client-fee-help">La tasa se guarda en los movimientos nuevos; cambiarla no modifica comisiones anteriores. La modalidad se configura en Cheques y Comisiones.</p>');
   $('#client-form').onsubmit = e => {
     e.preventDefault();
     const f = new FormData(e.target);
     const record = {id:id||uid(),name:f.get('name').trim(),cuit:cuitDigits(f.get('cuit')),zone:f.get('zone').trim(),email:f.get('email').trim(),phone:f.get('phone').trim(),address:f.get('address').trim(),deliveryAddress:f.get('delivery-address').trim(),transport:f.get('transport').trim(),discount:Number(f.get('discount')),opening:round(Number(f.get('opening'))),notes:f.get('notes').trim(),followup:f.get('followup')};
+    const feeInput=String(f.get('client-fee')??'').trim();
+    if (feeInput !== '') {
+      const rate=Number(feeInput);
+      if (!isCommissionRate(rate)) return alert('La comisión del cliente debe estar entre 0 y 100 %.');
+      record.commissionRate=round(rate);
+    }
     const secondAddress = String(f.get('second-delivery-address') || '').trim();
     if (secondAddress.length > 250) return alert('La segunda dirección tiene que tener hasta 250 caracteres.');
     if (secondAddress) record.secondDeliveryAddress = secondAddress;
@@ -367,7 +375,7 @@ function showClient(id) {
   modal(c.name,`<div class="actions"><span class="badge">Descuento: ${c.discount}%</span><button data-edit-client="${esc(id)}">Editar cliente</button><button class="primary" data-payment="${esc(id)}">Registrar pago</button></div><p>${esc(c.phone)}${c.address?` · <strong>Dirección fiscal (facturación):</strong> ${esc(c.address)}`:''}</p><p class="muted">${esc(c.notes)}</p>${c.followup?`<p class="notice">Seguimiento: ${prettyDate(c.followup)}</p>`:''}<small>SALDO ACTUAL · positivo: debe / negativo: a favor</small><div class="balance">${money(balance(id))}</div>${table(['Fecha','Movimiento','Importe'],`<tr><td>—</td><td>Saldo inicial</td><td>${money(c.opening)}</td></tr>`+movements.map(m=>`<tr><td>${prettyDate(m.date)}</td><td>${esc(m.detail)}</td><td>${money(m.amount)}</td></tr>`).join(''))}`);
   $('#modal-body .actions').insertAdjacentHTML('beforeend',`<button data-statement="${esc(id)}">Estado de cuenta PDF</button>`);
   $('#modal-body .actions').insertAdjacentHTML('beforeend','<button id="client-card-pdf">Imprimir ficha del cliente</button>');
-  $('#modal-body .actions').insertAdjacentHTML('afterend',`<p>Plazo de pago: ${paymentTermLabel(c.paymentTermDays)}</p>`);
+  $('#modal-body .actions').insertAdjacentHTML('afterend',`<p>Plazo de pago: ${paymentTermLabel(c.paymentTermDays)} · Comisión: ${isCommissionRate(c.commissionRate)?esc(c.commissionRate)+' %':'Sin definir'} (${commissionModeLabel(db.commissionMode)})</p>`);
   $('#client-card-pdf').onclick = async () => {
     try {
       const JsPDF = await loadPdfLibrary();
@@ -642,6 +650,8 @@ function editInvoice(id) {
     e.preventDefault();
     if (KEY!==companyKey) return;
     const record={id:id||uid(),clientId:select.value,number:$('#invoice-number').value.trim(),amount:round(Number($('#invoice-amount').value)),date:issued.value,due:due.value,notes:$('#invoice-notes').value.trim()};
+    const invoiceFee = invoice.id && invoice.clientId === record.clientId ? invoice.commission : commissionTerms(client(record.clientId));
+    if (invoiceFee) record.commission = invoiceFee;
     if(!record.number||!client(record.clientId)||!Number.isFinite(record.amount)||record.amount<=0)return alert('Revisá el cliente, el número y el importe.');
     if ((!id || record.date!==invoice.date || record.due!==invoice.due) &&
         (!Number.isFinite(invoiceDay(record.date)) || !Number.isFinite(invoiceDay(record.due)))) {
@@ -721,7 +731,9 @@ function payment(id) {
     if(!validTenders(tenders,amount))return alert('Revisá los importes. Cada medio debe ser mayor a cero; los eCheq y cheques necesitan su número o referencia.');
     const before=balance(id),after=round(before-amount);if(!Number.isFinite(before)||!Number.isFinite(after))return alert('Revisá los importes de la cuenta.');
     const record={id:uid(),clientId:id,amount,date:f.get('date'),note:f.get('note').trim(),receipt:{number:Math.max(0,...db.payments.map(p=>p.receipt?.number||0))+1,balanceBefore:before,balanceAfter:after,issuedAt:new Date().toISOString(),companyName:companyNames[companyId],clientName:c.name,clientPhone:c.phone,clientAddress:c.address,clientCuit:c.cuit||'',clientZone:c.zone||'',clientEmail:c.email||'',tenders,applications:paymentApplications(id,amount)}};
-    if(commit(n=>n.payments.push(record))){render();modal('Pago registrado',`<p>Se aplicó <strong>${money(amount)}</strong> a la cuenta de ${esc(c.name)}.</p><div class="order-summary"><div class="summary-row"><span>Saldo anterior</span><span>${money(before)}</span></div><div class="summary-row total"><span>Saldo restante</span><span>${money(after)}</span></div></div><p class="help">Saldo positivo: pendiente de cobro. Saldo negativo: a favor del cliente. Saldos al momento de registrar este pago.</p><button class="primary" data-receipt="${esc(record.id)}">Descargar recibo PDF #${record.receipt.number}</button>`);}
+    const paymentFee = commissionTerms(c);
+    if (paymentFee) record.commission = paymentFee;
+    if(commit(n=>n.payments.push(record))){render();modal('Pago registrado',`<p>Se aplicó <strong>${money(amount)}</strong> a la cuenta de ${esc(c.name)}.</p>${record.commission?.mode==='payment'?`<p class="notice">Comisión de esta cobranza (${esc(record.commission.rate)} %): <strong>${money(round(amount*record.commission.rate/100))}</strong></p>`: ''}<div class="order-summary"><div class="summary-row"><span>Saldo anterior</span><span>${money(before)}</span></div><div class="summary-row total"><span>Saldo restante</span><span>${money(after)}</span></div></div><p class="help">Saldo positivo: pendiente de cobro. Saldo negativo: a favor del cliente. Saldos al momento de registrar este pago.</p><button class="primary" data-receipt="${esc(record.id)}">Descargar recibo PDF #${record.receipt.number}</button>`);}
   };
 }
 function voidPayment(id) {
@@ -1787,9 +1799,15 @@ function validTenders(tenders,amount) {
 function validateBackup(data) {
   const fail=()=>{throw Error('Estructura de datos incorrecta.');};const finite=n=>typeof n==='number'&&Number.isFinite(n);const text=v=>typeof v==='string';const validDate=d=>text(d)&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&!Number.isNaN(new Date(d+'T12:00:00').getTime());
   if(!data||!['clients','products','orders','payments'].every(k=>Array.isArray(data[k])))fail();
+  if(data.commissionMode!==undefined && !['invoice','payment'].includes(data.commissionMode)) fail();
   if(data.commissionSales!==undefined && (!Array.isArray(data.commissionSales) || !data.commissionSales.every(validSale) || new Set(data.commissionSales.map(s=>s.id)).size!==data.commissionSales.length)) fail();
   if(data.invoices!==undefined&&!Array.isArray(data.invoices))fail();
   for(const key of ['clients','products','orders','payments','invoices']){const ids=new Set();for(const item of data[key]||[]){if(!item||!text(item.id)||!item.id||ids.has(item.id))fail();ids.add(item.id);}}
+  for (const c of data.clients) if (c.commissionRate !== undefined && !isCommissionRate(c.commissionRate)) fail();
+  for (const movement of [...(data.invoices||[]), ...data.payments]) {
+    const terms = movement.commission;
+    if (terms !== undefined && (!terms || !['invoice','payment'].includes(terms.mode) || !isCommissionRate(terms.rate))) fail();
+  }
   for(const c of data.clients)if(!text(c.name)||!c.name.trim()||!['phone','address','notes','followup'].every(k=>text(c[k]))||!finite(c.discount)||c.discount<0||c.discount>100||!finite(c.opening))fail();
   for(const c of data.clients)if((c.cuit!==undefined&&(!text(c.cuit)||!validCuit(c.cuit)))||(c.zone!==undefined&&(!text(c.zone)||c.zone.length>100)))fail();
   for(const c of data.clients)if(c.email!==undefined&&(!text(c.email)||!validEmail(c.email)))fail();
