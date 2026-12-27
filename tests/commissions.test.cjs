@@ -53,3 +53,22 @@ test('carga masiva: previsualiza nuevas tasas y reemplazos sin modificar cliente
   assert.throws(()=>ctx.bulkCommissionPlan(clients,101,'all'));
   assert.throws(()=>ctx.bulkCommissionPlan(clients,5,'invalid'));
 });
+
+test('detecta pendientes de la modalidad activa, excluye fechas, anulados y comisiones existentes',()=>{
+  const data={commissionMode:'payment',clients:[{id:'c',commissionRate:9},{id:'missing'}],
+    invoices:[{id:'i',clientId:'c',amount:1000,date:'2026-12-01'}],
+    payments:[{id:'p',clientId:'c',amount:100000,date:'2026-12-01'},
+      {id:'old',clientId:'c',amount:100,date:'2026-11-01'},
+      {id:'void',clientId:'c',amount:100,date:'2026-12-01',voidedAt:'2026-12-02T00:00:00Z'},
+      {id:'assigned',clientId:'c',amount:100,date:'2026-12-02',commission:{mode:'payment',rate:5}},
+      {id:'missing',clientId:'missing',amount:100,date:'2026-12-03'}]};
+  const snapshot=JSON.stringify(data);
+  const rows=ctx.pendingCommissionRows(data,'2026-12-01','2026-12-31');
+  assert.deepEqual([...rows].map(r=>r.movement.id),['p','missing']);
+  assert.equal(rows[0].fee,9000);assert.equal(rows[1].fee,undefined);
+  assert.equal(JSON.stringify(data),snapshot);
+  data.commissionMode='invoice';
+  assert.equal(ctx.pendingCommissionRows(data,'','')[0].movement.id,'i');
+  data.commissionMode=undefined;
+  assert.equal(ctx.pendingCommissionRows(data,'','').length,0);
+});

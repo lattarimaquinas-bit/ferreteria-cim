@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '63';
+const CRM_VERSION = '64';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -733,7 +733,7 @@ function payment(id) {
     const record={id:uid(),clientId:id,amount,date:f.get('date'),note:f.get('note').trim(),receipt:{number:Math.max(0,...db.payments.map(p=>p.receipt?.number||0))+1,balanceBefore:before,balanceAfter:after,issuedAt:new Date().toISOString(),companyName:companyNames[companyId],clientName:c.name,clientPhone:c.phone,clientAddress:c.address,clientCuit:c.cuit||'',clientZone:c.zone||'',clientEmail:c.email||'',tenders,applications:paymentApplications(id,amount)}};
     const paymentFee = commissionTerms(c);
     if (paymentFee) record.commission = paymentFee;
-    if(commit(n=>n.payments.push(record))){render();modal('Pago registrado',`<p>Se aplicó <strong>${money(amount)}</strong> a la cuenta de ${esc(c.name)}.</p>${record.commission?.mode==='payment'?`<p class="notice">Comisión de esta cobranza (${esc(record.commission.rate)} %): <strong>${money(round(amount*record.commission.rate/100))}</strong></p>`: ''}<div class="order-summary"><div class="summary-row"><span>Saldo anterior</span><span>${money(before)}</span></div><div class="summary-row total"><span>Saldo restante</span><span>${money(after)}</span></div></div><p class="help">Saldo positivo: pendiente de cobro. Saldo negativo: a favor del cliente. Saldos al momento de registrar este pago.</p><button class="primary" data-receipt="${esc(record.id)}">Descargar recibo PDF #${record.receipt.number}</button>`);}
+    if(commit(n=>n.payments.push(record))){render();modal('Pago registrado',`<p>Se aplicó <strong>${money(amount)}</strong> a la cuenta de ${esc(c.name)}.</p>${record.commission?.mode==='payment'?`<p class="notice">Comisión de esta cobranza (${esc(record.commission.rate)} %): <strong>${money(round(amount*record.commission.rate/100))}</strong></p>`: db.commissionMode==='invoice'?' <p class="help">Esta empresa liquida sobre factura; el pago no genera otra comisión.</p>':' <p class="notice">Este cobro no tiene comisión asignada. Revisá la modalidad de la empresa y el porcentaje del cliente. Podés asignarla en Cheques y Comisiones sin volver a cargar el pago.</p>'}<div class="order-summary"><div class="summary-row"><span>Saldo anterior</span><span>${money(before)}</span></div><div class="summary-row total"><span>Saldo restante</span><span>${money(after)}</span></div></div><p class="help">Saldo positivo: pendiente de cobro. Saldo negativo: a favor del cliente. Saldos al momento de registrar este pago.</p><button class="primary" data-receipt="${esc(record.id)}">Descargar recibo PDF #${record.receipt.number}</button>`);}
   };
 }
 function voidPayment(id) {

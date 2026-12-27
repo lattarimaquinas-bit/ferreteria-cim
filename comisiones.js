@@ -130,13 +130,77 @@ function periodCommissionRows(data, from, through) {
   return rows.sort((a,b) => a.movement.date.localeCompare(b.movement.date));
 }
 
+// A movement saved before commission settings were available can be assigned
+// once, by explicit confirmation, using the client's current rate.
+function pendingCommissionRows(data,from,through) {
+  const mode=data.commissionMode;
+  if(!['invoice','payment'].includes(mode)) return [];
+  const source=mode==='invoice'?(data.invoices||[]):data.payments.filter(p=>!p.voidedAt);
+  const clients=new Map(data.clients.map(c=>[c.id,c]));
+  return source.filter(m=>!m.commission&&(!from||m.date>=from)&&(!through||m.date<=through)).map(m=>{
+    const c=clients.get(m.clientId),rate=c?.commissionRate;
+    const reference=mode==='invoice'?'Factura '+m.number:'Cobranza '+(m.receipt?.number?'#'+m.receipt.number:'sin número');
+    return {movement:m,reference,customer:c,rate:isCommissionRate(rate)?rate:undefined,
+            fee:isCommissionRate(rate)?round(m.amount*rate/100):undefined};
+  }).sort((a,b)=>a.movement.date.localeCompare(b.movement.date));
+}
+
+function assignPendingCommission(from,through,movementId) {
+  if(storageBlocked) return alert('El almacenamiento está bloqueado para proteger los datos.');
+  const owner=companyId,key=KEY,mode=db.commissionMode;
+  const source=mode==='invoice'?'invoices':'payments';
+  const candidates=pendingCommissionRows(db,from,through).filter(r=>r.rate!==undefined&&(!movementId||r.movement.id===movementId));
+  if(!candidates.length) return toast('No hay movimientos con porcentaje disponible para asignar.');
+  const before=JSON.stringify(db);
+  let original;
+  try {
+    original=localStorage.getItem(key);
+    const stored=JSON.parse(original);
+    if(!stored) throw Error();
+    stored.invoices??=[];
+    if(JSON.stringify(stored)!==before) throw Error();
+  } catch {return alert('Los datos cambiaron en otra ventana. Actualizá la app y volvé a revisar.');}
+  const total=round(candidates.reduce((sum,r)=>sum+r.fee,0));
+  const body=candidates.map(r=>`<tr><td>${prettyDate(r.movement.date)}</td><td>${esc(r.reference)}</td><td>${esc(r.customer?.name||'')}</td><td>${money(r.movement.amount)}</td><td>${esc(r.rate)} %</td><td>${money(r.fee)}</td></tr>`).join('');
+  modal('Revisar comisiones sin asignar',`<p>Empresa: <strong>${esc(companyNames[owner])}</strong> · ${commissionModeLabel(mode)}</p>
+    <p>Vas a asignar condiciones a <strong>${candidates.length}</strong> movimiento(s) sin comisión guardada, usando la tasa actual de cada cliente.</p>
+    ${table(['Fecha','Movimiento','Cliente','Base','Tasa actual','Comisión'],body)}
+    <p><strong>Total a incorporar: ${money(total)}</strong></p>
+    <p class="notice">Confirmá solo si corresponde aplicar estas tasas y los movimientos todavía no fueron liquidados fuera del CRM. No se crean facturas ni cobros y no se cambian saldos, importes ni comisiones ya guardadas.</p>
+    <div class="form-actions"><button type="button" id="pending-fee-cancel">Cancelar</button><button type="button" class="primary" id="pending-fee-confirm">Confirmar comisión</button></div>`);
+  $('#pending-fee-cancel').onclick=close;
+  $('#pending-fee-confirm').onclick=()=>{
+    try {
+      if(companyId!==owner||KEY!==key||storageBlocked||JSON.stringify(db)!==before||localStorage.getItem(key)!==original)
+        return alert('Los datos o la empresa cambiaron. Volvé a revisar la liquidación.');
+      const rates=new Map(candidates.map(r=>[r.movement.id,r.rate]));
+      const next=structuredClone(db);
+      let saved=0;
+      for(const m of next[source]||[]){
+        if(!rates.has(m.id)||m.commission||(source==='payments'&&m.voidedAt)) continue;
+        m.commission={mode,rate:rates.get(m.id)};
+        saved++;
+      }
+      if(saved!==candidates.length) return alert('Cambió alguno de los movimientos. No se guardaron cambios.');
+      validateBackup(next);
+      if(persist(next)){
+        close();render();
+        if(view==='comisiones'){
+          $('#fee-from').value=from;$('#fee-through').value=through;$('#fee-from').oninput();
+        }
+        toast(`${saved} movimiento(s) con comisión incorporada.`);
+      }
+    } catch {alert('No se pudo verificar la asignación. Revisá los datos y volvé a intentar.');}
+  };
+}
+
 function renderCommissionPeriod(root) {
   root.insertAdjacentHTML('afterbegin', `<section class="panel"><div class="toolbar"><h2>Liquidación por período</h2><button type="button" data-action="bulk-commission">Comisión masiva</button></div>
     <label>Modalidad de esta empresa <select id="fee-mode"><option value="" disabled>Seleccionar…</option><option value="invoice">Sobre facturado</option><option value="payment">Sobre cobrado</option></select></label>
     <p class="help">Configurá la modalidad de la empresa y el porcentaje en la ficha de cada cliente antes de registrar movimientos. Se conserva la tasa de cada factura o pago nuevo. Las operaciones antiguas sin tasa guardada no se incluyen automáticamente.</p>
     <p class="help" id="fee-mode-help"></p>
     <div class="form-grid">${field('Desde','fee-from',date().slice(0,8)+'01','date')}${field('Hasta','fee-through',date(),'date')}</div>
-    <div id="fee-results" aria-live="polite"></div></section>`);
+    <div class="actions"><button type="button" id="fee-all-dates">Todas las fechas</button></div><div id="fee-results" aria-live="polite"></div></section>`);
   const mode = $('#fee-mode');
   mode.value = db.commissionMode || '';
   const locked = commissionModeLocked(db) && Boolean(db.commissionMode);
@@ -162,12 +226,26 @@ function renderCommissionPeriod(root) {
     const body = rows.map(({movement:m,reference,fee}) => `<tr><td>${prettyDate(m.date)}</td><td>${esc(reference)}</td><td>${esc(client(m.clientId)?.name || m.receipt?.clientName || '')}</td><td>${money(m.amount)}</td><td>${m.commission.rate}%</td><td>${money(fee)}</td></tr>`).join('');
     const invoiceFees=round(rows.filter(r=>r.movement.commission.mode==='invoice').reduce((sum,r)=>sum+r.fee,0));
     const paymentFees=round(rows.filter(r=>r.movement.commission.mode==='payment').reduce((sum,r)=>sum+r.fee,0));
-    const unconfigured=(db.commissionMode==='invoice'?db.invoices||[]:db.commissionMode==='payment'?db.payments.filter(p=>!p.voidedAt):[])
-      .filter(m=>!m.commission&&(!from||m.date>=from)&&(!through||m.date<=through)).length;
+    const pending=pendingCommissionRows(db,from,through);
+    const eligible=pending.filter(r=>r.rate!==undefined);
+    const unconfigured=pending.length;
+    const allRows=periodCommissionRows(db,'','');
+    const outside=allRows.length-rows.length;
+    const modeSet=['invoice','payment'].includes(db.commissionMode);
+    const pendingBody=pending.map(r=>`<tr><td>${prettyDate(r.movement.date)}</td><td>${esc(r.reference)}</td><td>${esc(r.customer?.name||'')}</td><td>${money(r.movement.amount)}</td><td>${r.rate===undefined?'Sin definir':esc(r.rate)+' %'}</td><td>${r.fee===undefined?'—':money(r.fee)}</td><td>${r.rate===undefined?`<button type="button" data-edit-client="${esc(r.movement.clientId)}">Editar cliente</button>`:`<button type="button" data-assign-fee="${esc(r.movement.id)}">Asignar comisión</button>`}</td></tr>`).join('');
     target.innerHTML = `<div class="cards"><div class="card"><small>Comisión sobre facturado</small><div class="value">${money(invoiceFees)}</div></div><div class="card"><small>Comisión sobre cobrado</small><div class="value">${money(paymentFees)}</div></div><div class="card accent"><small>Total del período</small><div class="value">${money(round(invoiceFees+paymentFees))}</div></div></div>`
       + table(['Fecha','Movimiento','Cliente','Base','Tasa','Comisión'],body,'Sin comisiones en este período.')
-      + (unconfigured ? `<p class="help">${unconfigured} movimiento(s) del período sin condiciones de comisión guardadas. No se suman.</p>` : '');
+      + (!modeSet?'<p class="notice">Elegí primero la modalidad de esta empresa para calcular las comisiones.</p>':'')
+      + (outside>0?`<p class="help">Hay ${outside} comisión(es) fuera del período. Tocá «Todas las fechas» para verlas.</p>`:'')
+      + (unconfigured ? `<section class="panel"><h3>Movimientos sin comisión asignada</h3><p class="help">${unconfigured} movimiento(s) del período sin condiciones de comisión guardadas. No se suman hasta confirmarlos. Se muestra la tasa actual y la comisión estimada de cada cliente.</p>
+        ${eligible.length?`<button type="button" class="primary" id="assign-all-fees">Revisar ${eligible.length} pendiente(s) con tasa</button>`:''}
+        ${table(['Fecha','Movimiento','Cliente','Base','Tasa actual','Estimación','Acción'],pendingBody)}</section>` : '');
+    target.querySelectorAll('[data-assign-fee]').forEach(b=>b.onclick=()=>assignPendingCommission(from,through,b.dataset.assignFee));
+    const assignAll=$('#assign-all-fees',target);
+    if(assignAll) assignAll.onclick=()=>assignPendingCommission(from,through);
+
   }
+  $('#fee-all-dates').onclick=()=>{ $('#fee-from').value=''; $('#fee-through').value=''; refresh(); };
   $('#fee-from').oninput = $('#fee-through').oninput = refresh;
   refresh();
 }
