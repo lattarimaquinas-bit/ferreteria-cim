@@ -262,6 +262,12 @@ function bulkCommissionPlan(customers, rate, scope) {
   return {value,eligible:eligible.length,changing:changing.length,added,replaced:changing.length-added,ids:new Set(changing.map(c=>c.id))};
 }
 
+function parseBulkCommissionRate(value) {
+  const raw=String(value??'').trim().replace(/\s*%$/,'').trim();
+  if(!/^\d{1,3}(?:[.,]\d{1,2})?$/.test(raw)) return NaN;
+  const rate=Number(raw.replace(',','.'));
+  return isCommissionRate(rate)?rate:NaN;
+}
 function bulkCommissionForm(initialRate='',initialScope='all') {
   if(storageBlocked) return alert('El almacenamiento está bloqueado. Restaurá un respaldo válido antes de modificar clientes.');
   if(!db.clients.length) return toast('La empresa activa no tiene clientes.');
@@ -279,37 +285,55 @@ function bulkCommissionForm(initialRate='',initialScope='all') {
   }
   const before=JSON.stringify(db);
   const total=db.clients.length;
-  modal('Comisión masiva',`<form id="bulk-fee-form"><p>Empresa: <strong>${esc(ownerName)}</strong> · ${total} cliente(s).</p>
-    ${field('Porcentaje de comisión (%)','bulk-fee-rate',initialRate,'number','required min="0" max="100" step="0.01" inputmode="decimal" placeholder="Ej.: 5"')}
+  modal('Comisión masiva',`<form id="bulk-fee-form" novalidate><p>Empresa: <strong>${esc(ownerName)}</strong> · ${total} cliente(s).</p>
+    ${field('Porcentaje de comisión (%)','bulk-fee-rate',initialRate,'text','inputmode="decimal" autocomplete="off" maxlength="8" placeholder="Ej.: 5 o 7,5"')}
     <div class="field"><label for="bulk-fee-scope">Aplicar a</label><select id="bulk-fee-scope"><option value="all">Todos los clientes de esta empresa</option><option value="missing">Solo clientes sin comisión definida</option></select></div>
     <p class="help">Solo cambia la tasa de la ficha para movimientos futuros. No cambia descuentos, saldos, facturas, pagos ni las demás empresas.</p>
-    <div class="form-actions"><button type="button" id="bulk-fee-cancel">Cancelar</button><button class="primary">Revisar cambios</button></div></form>`);
+    <p id="bulk-fee-feedback" class="notice" role="status" aria-live="polite" hidden></p>
+    <div class="form-actions"><button type="button" id="bulk-fee-cancel">Cancelar</button><button type="button" id="bulk-fee-review" class="primary">Revisar cambios</button></div></form>`);
   $('#bulk-fee-scope').value=initialScope;
   $('#bulk-fee-cancel').onclick=close;
   const current=()=>{
     try { return companyId===owner&&KEY===key&&!storageBlocked&&JSON.stringify(db)===before&&localStorage.getItem(key)===original; }
     catch { return false; }
   };
-  $('#bulk-fee-form').onsubmit=e=>{
-    e.preventDefault();
-    if(!current()) return alert('Los datos o la empresa activa cambiaron. Volvé a abrir la carga masiva.');
+  const feedback=message=>{
+    const target=$('#bulk-fee-feedback');
+    if(target){ target.hidden=false;target.textContent=message;target.scrollIntoView?.({block:'nearest'}); }
+  };
+  const showPreview=()=>{
+    if(!current()) return feedback('Los datos o la empresa activa cambiaron. Cerrá y volvé a abrir Comisión masiva.');
     const raw=$('#bulk-fee-rate').value.trim();
-    const rate=Number(raw),scope=$('#bulk-fee-scope').value;
-    if(raw===''||!isCommissionRate(rate)) return alert('Ingresá un porcentaje válido entre 0 y 100.');
+    const rate=parseBulkCommissionRate(raw),scope=$('#bulk-fee-scope').value;
+    if(!isCommissionRate(rate)) {
+      feedback('Ingresá un porcentaje válido entre 0 y 100, por ejemplo 5 o 7,5.');
+      $('#bulk-fee-rate').focus();return;
+    }
     const plan=bulkCommissionPlan(db.clients,rate,scope);
-    if(!plan.changing) return toast('No hay porcentajes que modificar.');
+    if(!plan.changing) {
+      return feedback(scope==='all'?`Todos los ${total} clientes ya tienen ${plan.value} %. No hace falta guardar de nuevo.`:'No hay clientes sin porcentaje definido.');
+    }
     modal('Confirmar comisión masiva',`<p>En <strong>${esc(ownerName)}</strong> se aplicará <strong>${esc(plan.value)} %</strong> a ${plan.changing} cliente(s).</p>
       <p>Sin porcentaje previo: ${plan.added} · Porcentaje a reemplazar: ${plan.replaced} · Sin cambios: ${total-plan.changing}.</p>
       <p class="notice">Se mantiene el porcentaje que ya quedó guardado en cada factura o cobranza anterior. Las otras empresas no se modifican.</p>
+      <p id="bulk-fee-confirm-feedback" class="notice" role="alert" hidden></p>
       <div class="form-actions"><button type="button" id="bulk-fee-back">Volver</button><button type="button" id="bulk-fee-confirm" class="primary">Confirmar ${esc(plan.value)} % en ${esc(ownerName)}</button></div>`);
     $('#bulk-fee-back').onclick=()=>bulkCommissionForm(raw,scope);
     $('#bulk-fee-confirm').onclick=()=>{
-      if(!current()) return alert('Los datos o la empresa activa cambiaron. Volvé a revisar la carga masiva.');
+      const error=message=>{const target=$('#bulk-fee-confirm-feedback');target.hidden=false;target.textContent=message;};
+      if(!current()) return error('Los datos o la empresa activa cambiaron. Volvé a abrir la carga masiva.');
       if(commit(next=>{
         for(const c of next.clients) if(plan.ids.has(c.id)) c.commissionRate=plan.value;
       })){
         close();render();toast(`${plan.changing} cliente(s) de ${ownerName}: comisión ${plan.value} % guardada.`);
-      }
+      } else error('No se guardaron cambios. Revisá si hay espacio disponible o si el almacenamiento está bloqueado.');
     };
   };
+  // Do not depend on a native submit event or localized number-field validation.
+  $('#bulk-fee-review').onclick=showPreview;
+  $('#bulk-fee-form').onsubmit=e=>{e.preventDefault();showPreview();};
+  $('#bulk-fee-rate').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();showPreview();}};
+  $('#bulk-fee-rate').oninput=()=>{$('#bulk-fee-feedback').hidden=true;};
+  $('#bulk-fee-scope').onchange=()=>{$('#bulk-fee-feedback').hidden=true;};
+  $('#bulk-fee-rate').focus();
 }

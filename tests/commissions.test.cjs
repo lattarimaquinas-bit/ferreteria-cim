@@ -72,3 +72,8 @@ test('detecta pendientes de la modalidad activa, excluye fechas, anulados y comi
   data.commissionMode=undefined;
   assert.equal(ctx.pendingCommissionRows(data,'','').length,0);
 });
+
+test('porcentajes escritos con coma o punto y signo opcional; vacío o fuera de rango se rechaza',()=>{
+  for(const [txt,n] of [['7',7],['11,25 %',11.25],['0',0],['100',100],['4.50',4.5]]) assert.equal(ctx.parseBulkCommissionRate(txt),n);
+  for(const txt of ['','101','-1','hola','1e1','7,999','2+3']) assert.ok(Number.isNaN(ctx.parseBulkCommissionRate(txt)));
+});

@@ -66,12 +66,26 @@ with sync_playwright() as p:
     page.locator('#bulk-fee-rate').fill('101')
     page.locator('#bulk-fee-form button.primary').click()
     expect(page.locator('#bulk-fee-form')).to_be_visible()
+    expect(page.locator('#bulk-fee-feedback')).to_contain_text('Ingresá un porcentaje válido')
     assert_rates(2,[16,16,16]);page.locator('#close-modal').click()
+    # No-op and missing-only feedback must be visible in the dialog.
+    preview(16)
+    expect(page.locator('#bulk-fee-feedback')).to_contain_text('ya tienen 16 %')
+    page.locator('#close-modal').click()
+    preview(17,'missing')
+    expect(page.locator('#bulk-fee-feedback')).to_contain_text('No hay clientes sin porcentaje')
+    page.locator('#close-modal').click()
+    # Localized text entry and Enter run the same preview as the explicit button.
+    page.locator('[data-action="bulk-commission"]').click()
+    page.locator('#bulk-fee-rate').fill('11,25 %')
+    page.locator('#bulk-fee-rate').press('Enter')
+    expect(page.locator('#bulk-fee-confirm')).to_contain_text('11.25 %')
+    confirm();assert_rates(2,[11.25,11.25,11.25])
     # A change made by another tab after the preview must not be overwritten.
     preview(9)
     external=records(2);external['clients'][0]['notes']='Cambio de otra ventana'
     page.evaluate('([key,data])=>localStorage.setItem(key,JSON.stringify(data))',[keys[2],external])
-    page.once('dialog',lambda d:d.accept());confirm()
+    confirm();expect(page.locator('#bulk-fee-confirm-feedback')).to_contain_text('cambiaron')
     assert records(2)==external
     page.locator('#close-modal').click();page.reload(wait_until='load')
     assert_rates(0,[14,14,14]);assert_rates(1,[12,12,12]);assert records(2)==external
@@ -80,7 +94,7 @@ with sync_playwright() as p:
     assert result==external
     expect(page.locator('#offline-status')).to_have_attribute('data-ready','true',timeout=20000)
     ctx.set_offline(True);page.reload(wait_until='load');nav('clientes')
-    expect(page.locator('#results')).to_contain_text('16 %')
+    expect(page.locator('#results')).to_contain_text('11.25 %')
     assert records(2)==external and not errors,errors
     print('PASS: invalid rate blocked, concurrent change preserved, backup checksum and offline reload.')
     browser.close()
