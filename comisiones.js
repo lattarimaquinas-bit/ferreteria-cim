@@ -194,14 +194,79 @@ function assignPendingCommission(from,through,movementId) {
   };
 }
 
+// Export exactly the filtered, already-assigned commissions; never write data.
+function commissionPeriodReport(rows,from,through,pendingCount,invoiceFees,paymentFees) {
+  return {company:companyNames[companyId],mode:db.commissionMode,from,through,today:date(),pendingCount,invoiceFees,paymentFees,
+    total:round(invoiceFees+paymentFees),base:round(rows.reduce((sum,r)=>sum+r.movement.amount,0)),
+    rows:rows.map(({movement:m,reference,fee})=>({date:m.date,reference,customer:client(m.clientId)?.name||m.receipt?.clientName||'',
+      base:m.amount,rate:m.commission.rate,fee}))};
+}
+function buildCommissionPeriodPdf(report,JsPDF) {
+  const doc=new JsPDF({unit:'mm',format:'a4',orientation:'landscape'});
+  const headers=['Fecha','Movimiento','Cliente','Base','Tasa','Comisión'];
+  const cols=[29,48,76,43,25,52],left=12,width=cols.reduce((a,b)=>a+b,0),right=left+width;
+  const text=v=>String(v??'').replace(/[\u00a0\u202f]/g,' ').replace(/\u2212/g,'-');
+  const period=[report.from&&'Desde '+prettyDate(report.from),report.through&&'Hasta '+prettyDate(report.through)].filter(Boolean).join(' / ')||'Todas las fechas';
+  const lineHeight=4.3,bottom=169;let y,firstRow;
+  doc.setProperties({title:report.company+' - Liquidación de comisiones',author:report.company});
+  function line(values,at) {
+    let x=left;
+    cols.forEach((w,i)=>{if(values[i])doc.text(values[i],i>=3?x+w-2:x+2,at,{align:i>=3?'right':'left'});x+=w;});
+  }
+  function block(value,size,bold=false){
+    doc.setFont('helvetica',bold?'bold':'normal');doc.setFontSize(size);
+    const lines=doc.splitTextToSize(text(value),width);doc.text(lines,left,y);y+=lines.length*(size>11?6:4.5)+2;
+  }
+  function heading(){
+    y=13;
+    block(report.company+' · Liquidación de comisiones',15,true);
+    block(period+' | '+commissionModeLabel(report.mode)+' | Consulta: '+prettyDate(report.today),10);
+    block('Movimientos incluidos: '+report.rows.length+' | Base total: '+money(report.base),9);
+    doc.setFontSize(9);doc.setFont('helvetica','bold');doc.setFillColor(232,239,235);doc.rect(left,y-3.5,width,6.5,'F');
+    line(headers,y+1);y+=4.5;firstRow=y;doc.setFont('helvetica','normal');
+  }
+  function nextPage(){doc.addPage();heading();}
+  heading();
+  for(const [index,row] of report.rows.entries()){
+    const values=[prettyDate(row.date),row.reference,row.customer,money(row.base),row.rate+' %',money(row.fee)];
+    const cells=values.map((v,i)=>doc.splitTextToSize(text(v),cols[i]-4));
+    const count=Math.max(...cells.map(c=>c.length));
+    if(y>firstRow&&y+count*lineHeight+1.2>bottom)nextPage();
+    for(let offset=0;offset<count;){
+      const available=Math.floor((bottom-y-1.2)/lineHeight);
+      if(available<1){nextPage();continue;}
+      const n=Math.min(available,count-offset),h=n*lineHeight+1.2;
+      if(index%2){doc.setFillColor(246,248,247);doc.rect(left,y,width,h,'F');}
+      for(let j=0;j<n;j++)line(cells.map(c=>c[offset+j]),y+3.5+j*lineHeight);
+      y+=h;offset+=n;
+    }
+  }
+  if(!report.rows.length)block('Sin comisiones asignadas en este período.',10);
+  if(y+22>bottom)nextPage();
+  doc.setDrawColor(178,195,186);doc.line(left,y+1,right,y+1);y+=7;
+  block('Total sobre facturado: '+money(report.invoiceFees)+'   |   Total sobre cobrado: '+money(report.paymentFees),10,true);
+  block('TOTAL DEL PERÍODO: '+money(report.total),13,true);
+  const pages=doc.getNumberOfPages();
+  for(let page=1;page<=pages;page++){
+    doc.setPage(page);doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(90);
+    const warning=report.pendingCount?' No incluye '+report.pendingCount+' movimiento(s) sin comisión asignada.':'';
+    const modeWarning=report.mode?'':' Modalidad sin definir.';
+    const note='Informe interno en pesos argentinos. Solo comisiones registradas; no acredita su pago.'+warning+modeWarning;
+    doc.text(doc.splitTextToSize(text(note),width-20),left,190);
+    doc.text(page+' / '+pages,right,203,{align:'right'});
+  }
+  return doc;
+}
+
 function renderCommissionPeriod(root) {
   root.insertAdjacentHTML('afterbegin', `<section class="panel"><div class="toolbar"><h2>Liquidación por período</h2><button type="button" data-action="bulk-commission">Comisión masiva</button></div>
     <label>Modalidad de esta empresa <select id="fee-mode"><option value="" disabled>Seleccionar…</option><option value="invoice">Sobre facturado</option><option value="payment">Sobre cobrado</option></select></label>
     <p class="help">Configurá la modalidad de la empresa y el porcentaje en la ficha de cada cliente antes de registrar movimientos. Se conserva la tasa de cada factura o pago nuevo. Las operaciones antiguas sin tasa guardada no se incluyen automáticamente.</p>
     <p class="help" id="fee-mode-help"></p>
     <div class="form-grid">${field('Desde','fee-from',date().slice(0,8)+'01','date')}${field('Hasta','fee-through',date(),'date')}</div>
-    <div class="actions"><button type="button" id="fee-all-dates">Todas las fechas</button></div><div id="fee-results" aria-live="polite"></div></section>`);
-  const mode = $('#fee-mode');
+    <div class="actions"><button type="button" id="fee-all-dates">Todas las fechas</button><button type="button" class="primary" id="fee-pdf">PDF de comisiones</button></div><div id="fee-results" aria-live="polite"></div></section>`);
+  const mode = $('#fee-mode'), pdf=$('#fee-pdf'), reportKey=KEY;
+  let currentReport=null;
   mode.value = db.commissionMode || '';
   const locked = commissionModeLocked(db) && Boolean(db.commissionMode);
   mode.disabled = locked;
@@ -218,6 +283,8 @@ function renderCommissionPeriod(root) {
   function refresh() {
     const from = $('#fee-from').value, through = $('#fee-through').value;
     const target = $('#fee-results');
+    currentReport=null;pdf.disabled=true;
+    if (storageBlocked) {target.textContent='No se pudieron leer los datos de esta empresa.';return;}
     if (from && through && from > through) {
       target.textContent = 'La fecha desde debe ser anterior o igual a la fecha hasta.';
       return;
@@ -229,6 +296,7 @@ function renderCommissionPeriod(root) {
     const pending=pendingCommissionRows(db,from,through);
     const eligible=pending.filter(r=>r.rate!==undefined);
     const unconfigured=pending.length;
+    currentReport=commissionPeriodReport(rows,from,through,unconfigured,invoiceFees,paymentFees);pdf.disabled=false;
     const allRows=periodCommissionRows(db,'','');
     const outside=allRows.length-rows.length;
     const modeSet=['invoice','payment'].includes(db.commissionMode);
@@ -245,6 +313,18 @@ function renderCommissionPeriod(root) {
     if(assignAll) assignAll.onclick=()=>assignPendingCommission(from,through);
 
   }
+  pdf.onclick=async()=>{
+    if(!currentReport||KEY!==reportKey)return;
+    const report=currentReport;pdf.disabled=true;pdf.textContent='Preparando…';
+    try{
+      const JsPDF=await loadPdfLibrary();
+      if(!pdf.isConnected||KEY!==reportKey||currentReport!==report)return;
+      const doc=buildCommissionPeriodPdf(report,JsPDF);
+      const safe=report.company.replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,80);
+      presentPdf(doc,safe+'-comisiones-'+(report.from||'inicio')+'-'+(report.through||'todas')+'.pdf','Liquidación de comisiones');
+    }catch(error){alert('No se pudo generar el PDF de comisiones. '+error.message);}
+    finally{if(pdf.isConnected){pdf.textContent='PDF de comisiones';pdf.disabled=!currentReport;}}
+  };
   $('#fee-all-dates').onclick=()=>{ $('#fee-from').value=''; $('#fee-through').value=''; refresh(); };
   $('#fee-from').oninput = $('#fee-through').oninput = refresh;
   refresh();
