@@ -53,6 +53,18 @@ with sync_playwright() as p:
     t=report();assert all(s in t for s in ['Bonfigli','Liquidación de comisiones','Cliente ficticio A','Sobre cobrado','19.000,00','7.000,00','12.000,00','No incluye 1 movimiento(s)']),t
     assert all(s not in t for s in ['63.000,00','24.000,00','28.000,00','FACT-NO-DUPLICA','Otro cliente']),t
     assert stored()==initial
+    # Reporting filter stays available independently of the locked accounting mode.
+    expect(page.locator('#fee-mode')).to_be_disabled()
+    page.locator('#fee-report-filter').select_option('invoice')
+    expect(page.locator('#fee-results .card.accent')).to_contain_text('0,00')
+    expect(page.locator('#fee-results')).to_contain_text('Sin comisiones registradas sobre facturado')
+    expect(page.locator('#fee-results')).not_to_contain_text('Movimientos sin comisión asignada')
+    t=report();assert 'Filtro de informe: Sobre facturado' in t and 'Sin comisiones asignadas' in t and '19.000,00' not in t,t
+    page.locator('#fee-report-filter').select_option('payment')
+    expect(page.locator('#fee-results .card.accent')).to_contain_text('19.000,00')
+    t=report();assert 'Filtro de informe: Sobre cobrado' in t and '19.000,00' in t and 'Total sobre facturado:' not in t,t
+    assert stored()==initial
+    page.locator('#fee-report-filter').select_option('all')
     period('2026-12-12','2026-12-12');t=report();assert '12.000,00' in t and '7.000,00' not in t,t
     period('2026-12-15','2026-12-01');expect(page.locator('#fee-pdf')).to_be_disabled()
     page.locator('#fee-all-dates').click();t=report();assert '43.000,00' in t and '24.000,00' in t and 'Todas las fechas' in t,t
@@ -62,7 +74,12 @@ with sync_playwright() as p:
     expect(page.locator('#fee-results .card.accent')).to_contain_text('25.000,00')
     t=report();assert all(s in t for s in ['Dimafe','Sobre facturado','FACT-OTRA','Otro cliente ficticio','25.000,00']),t
     assert 'Cliente ficticio A' not in t and 'Cobranza' not in t,t
+    page.locator('#fee-report-filter').select_option('invoice')
+    t=report();assert 'Filtro de informe: Sobre facturado' in t and 'FACT-OTRA' in t and '25.000,00' in t and 'Total sobre cobrado:' not in t,t
+    page.locator('#fee-report-filter').select_option('payment')
+    t=report();assert 'Filtro de informe: Sobre cobrado' in t and 'FACT-OTRA' not in t and '25.000,00' not in t,t
     assert stored()==initial
+    page.locator('#fee-report-filter').select_option('all')
     print('PASS: explicit zero reports, invoice mode, separate company, no data changes.')
     raw=page.evaluate('''()=>{
         const rows=periodCommissionRows(db,'','');
@@ -78,5 +95,9 @@ with sync_playwright() as p:
     page.set_viewport_size({'width':390,'height':844});ctx.set_offline(True);page.reload(wait_until='load')
     page.locator('[data-view="comisiones"]').click();page.locator('#fee-all-dates').click();t=report()
     assert '25.000,00' in t and stored()==initial and not errors,errors
+    page.locator('#fee-report-filter').select_option('invoice')
+    t=report();assert 'Filtro de informe: Sobre facturado' in t and '25.000,00' in t,t
+    assert stored()==initial and not errors,errors
+    print('PASS: report filters work in both company modes, including locked mode and offline, matching PDF without data changes.')
     print('PASS: multipage PDF, long rows and mobile-sized offline download.')
     browser.close()

@@ -147,7 +147,7 @@ function pendingCommissionRows(data,from,through) {
 
 function assignPendingCommission(from,through,movementId) {
   if(storageBlocked) return alert('El almacenamiento está bloqueado para proteger los datos.');
-  const owner=companyId,key=KEY,mode=db.commissionMode;
+  const owner=companyId,key=KEY,mode=db.commissionMode,consultation=$('#fee-report-filter')?.value||'all';
   const source=mode==='invoice'?'invoices':'payments';
   const candidates=pendingCommissionRows(db,from,through).filter(r=>r.rate!==undefined&&(!movementId||r.movement.id===movementId));
   if(!candidates.length) return toast('No hay movimientos con porcentaje disponible para asignar.');
@@ -186,6 +186,7 @@ function assignPendingCommission(from,through,movementId) {
       if(persist(next)){
         close();render();
         if(view==='comisiones'){
+          $('#fee-report-filter').value=consultation;
           $('#fee-from').value=from;$('#fee-through').value=through;$('#fee-from').oninput();
         }
         toast(`${saved} movimiento(s) con comisión incorporada.`);
@@ -195,8 +196,8 @@ function assignPendingCommission(from,through,movementId) {
 }
 
 // Export exactly the filtered, already-assigned commissions; never write data.
-function commissionPeriodReport(rows,from,through,pendingCount,invoiceFees,paymentFees) {
-  return {company:companyNames[companyId],mode:db.commissionMode,from,through,today:date(),pendingCount,invoiceFees,paymentFees,
+function commissionPeriodReport(rows,from,through,pendingCount,invoiceFees,paymentFees,filter='all') {
+  return {company:companyNames[companyId],mode:db.commissionMode,filter,from,through,today:date(),pendingCount,invoiceFees,paymentFees,
     total:round(invoiceFees+paymentFees),base:round(rows.reduce((sum,r)=>sum+r.movement.amount,0)),
     rows:rows.map(({movement:m,reference,fee})=>({date:m.date,reference,customer:client(m.clientId)?.name||m.receipt?.clientName||'',
       base:m.amount,rate:m.commission.rate,fee}))};
@@ -221,6 +222,7 @@ function buildCommissionPeriodPdf(report,JsPDF) {
     y=13;
     block(report.company+' · Liquidación de comisiones',15,true);
     block(period+' | '+commissionModeLabel(report.mode)+' | Consulta: '+prettyDate(report.today),10);
+    if(report.filter&&report.filter!=='all')block('Filtro de informe: '+commissionModeLabel(report.filter),10,true);
     block('Movimientos incluidos: '+report.rows.length+' | Base total: '+money(report.base),9);
     doc.setFontSize(9);doc.setFont('helvetica','bold');doc.setFillColor(232,239,235);doc.rect(left,y-3.5,width,6.5,'F');
     line(headers,y+1);y+=4.5;firstRow=y;doc.setFont('helvetica','normal');
@@ -244,7 +246,7 @@ function buildCommissionPeriodPdf(report,JsPDF) {
   if(!report.rows.length)block('Sin comisiones asignadas en este período.',10);
   if(y+22>bottom)nextPage();
   doc.setDrawColor(178,195,186);doc.line(left,y+1,right,y+1);y+=7;
-  block('Total sobre facturado: '+money(report.invoiceFees)+'   |   Total sobre cobrado: '+money(report.paymentFees),10,true);
+  block([report.filter!=='payment'?'Total sobre facturado: '+money(report.invoiceFees):'',report.filter!=='invoice'?'Total sobre cobrado: '+money(report.paymentFees):''].filter(Boolean).join('   |   '),10,true);
   block('TOTAL DEL PERÍODO: '+money(report.total),13,true);
   const pages=doc.getNumberOfPages();
   for(let page=1;page<=pages;page++){
@@ -263,9 +265,11 @@ function renderCommissionPeriod(root) {
     <label>Modalidad de esta empresa <select id="fee-mode"><option value="" disabled>Seleccionar…</option><option value="invoice">Sobre facturado</option><option value="payment">Sobre cobrado</option></select></label>
     <p class="help">Configurá la modalidad de la empresa y el porcentaje en la ficha de cada cliente antes de registrar movimientos. Se conserva la tasa de cada factura o pago nuevo. Las operaciones antiguas sin tasa guardada no se incluyen automáticamente.</p>
     <p class="help" id="fee-mode-help"></p>
+    <label>Consultar comisiones <select id="fee-report-filter"><option value="all">Todas</option><option value="invoice">Sobre facturado</option><option value="payment">Sobre cobrado</option></select></label>
+    <p class="help">Este filtro solo consulta comisiones ya registradas; no cambia la modalidad de la empresa ni recalcula movimientos.</p>
     <div class="form-grid">${field('Desde','fee-from',date().slice(0,8)+'01','date')}${field('Hasta','fee-through',date(),'date')}</div>
     <div class="actions"><button type="button" id="fee-all-dates">Todas las fechas</button><button type="button" class="primary" id="fee-pdf">PDF de comisiones</button></div><div id="fee-results" aria-live="polite"></div></section>`);
-  const mode = $('#fee-mode'), pdf=$('#fee-pdf'), reportKey=KEY;
+  const mode = $('#fee-mode'), filter=$('#fee-report-filter'), pdf=$('#fee-pdf'), reportKey=KEY;
   let currentReport=null;
   mode.value = db.commissionMode || '';
   const locked = commissionModeLocked(db) && Boolean(db.commissionMode);
@@ -289,20 +293,22 @@ function renderCommissionPeriod(root) {
       target.textContent = 'La fecha desde debe ser anterior o igual a la fecha hasta.';
       return;
     }
-    const rows = periodCommissionRows(db,from,through);
+    const selected=filter.value;
+    const matches=r=>selected==='all'||r.movement.commission.mode===selected;
+    const rows = periodCommissionRows(db,from,through).filter(matches);
     const body = rows.map(({movement:m,reference,fee}) => `<tr><td>${prettyDate(m.date)}</td><td>${esc(reference)}</td><td>${esc(client(m.clientId)?.name || m.receipt?.clientName || '')}</td><td>${money(m.amount)}</td><td>${m.commission.rate}%</td><td>${money(fee)}</td></tr>`).join('');
     const invoiceFees=round(rows.filter(r=>r.movement.commission.mode==='invoice').reduce((sum,r)=>sum+r.fee,0));
     const paymentFees=round(rows.filter(r=>r.movement.commission.mode==='payment').reduce((sum,r)=>sum+r.fee,0));
-    const pending=pendingCommissionRows(db,from,through);
+    const pending=selected==='all'||selected===db.commissionMode?pendingCommissionRows(db,from,through):[];
     const eligible=pending.filter(r=>r.rate!==undefined);
     const unconfigured=pending.length;
-    currentReport=commissionPeriodReport(rows,from,through,unconfigured,invoiceFees,paymentFees);pdf.disabled=false;
-    const allRows=periodCommissionRows(db,'','');
+    currentReport=commissionPeriodReport(rows,from,through,unconfigured,invoiceFees,paymentFees,selected);pdf.disabled=false;
+    const allRows=periodCommissionRows(db,'','').filter(matches);
     const outside=allRows.length-rows.length;
     const modeSet=['invoice','payment'].includes(db.commissionMode);
     const pendingBody=pending.map(r=>`<tr><td>${prettyDate(r.movement.date)}</td><td>${esc(r.reference)}</td><td>${esc(r.customer?.name||'')}</td><td>${money(r.movement.amount)}</td><td>${r.rate===undefined?'Sin definir':esc(r.rate)+' %'}</td><td>${r.fee===undefined?'—':money(r.fee)}</td><td>${r.rate===undefined?`<button type="button" data-edit-client="${esc(r.movement.clientId)}">Editar cliente</button>`:`<button type="button" data-assign-fee="${esc(r.movement.id)}">Asignar comisión</button>`}</td></tr>`).join('');
-    target.innerHTML = `<div class="cards"><div class="card"><small>Comisión sobre facturado</small><div class="value">${money(invoiceFees)}</div></div><div class="card"><small>Comisión sobre cobrado</small><div class="value">${money(paymentFees)}</div></div><div class="card accent"><small>Total del período</small><div class="value">${money(round(invoiceFees+paymentFees))}</div></div></div>`
-      + table(['Fecha','Movimiento','Cliente','Base','Tasa','Comisión'],body,'Sin comisiones en este período.')
+    target.innerHTML = `<div class="cards">${selected!=='payment'?`<div class="card"><small>Comisión sobre facturado</small><div class="value">${money(invoiceFees)}</div></div>`: ''}${selected!=='invoice'?`<div class="card"><small>Comisión sobre cobrado</small><div class="value">${money(paymentFees)}</div></div>`: ''}<div class="card accent"><small>Total del período</small><div class="value">${money(round(invoiceFees+paymentFees))}</div></div></div>`
+      + table(['Fecha','Movimiento','Cliente','Base','Tasa','Comisión'],body,selected==='all'?'Sin comisiones en este período.':'Sin comisiones registradas '+(selected==='invoice'?'sobre facturado':'sobre cobrado')+' en este período.')
       + (!modeSet?'<p class="notice">Elegí primero la modalidad de esta empresa para calcular las comisiones.</p>':'')
       + (outside>0?`<p class="help">Hay ${outside} comisión(es) fuera del período. Tocá «Todas las fechas» para verlas.</p>`:'')
       + (unconfigured ? `<section class="panel"><h3>Movimientos sin comisión asignada</h3><p class="help">${unconfigured} movimiento(s) del período sin condiciones de comisión guardadas. No se suman hasta confirmarlos. Se muestra la tasa actual y la comisión estimada de cada cliente.</p>
@@ -321,12 +327,12 @@ function renderCommissionPeriod(root) {
       if(!pdf.isConnected||KEY!==reportKey||currentReport!==report)return;
       const doc=buildCommissionPeriodPdf(report,JsPDF);
       const safe=report.company.replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,80);
-      presentPdf(doc,safe+'-comisiones-'+(report.from||'inicio')+'-'+(report.through||'todas')+'.pdf','Liquidación de comisiones');
+      presentPdf(doc,safe+'-comisiones-'+(report.filter==='invoice'?'facturado-':report.filter==='payment'?'cobrado-':'')+(report.from||'inicio')+'-'+(report.through||'todas')+'.pdf','Liquidación de comisiones');
     }catch(error){alert('No se pudo generar el PDF de comisiones. '+error.message);}
     finally{if(pdf.isConnected){pdf.textContent='PDF de comisiones';pdf.disabled=!currentReport;}}
   };
   $('#fee-all-dates').onclick=()=>{ $('#fee-from').value=''; $('#fee-through').value=''; refresh(); };
-  $('#fee-from').oninput = $('#fee-through').oninput = refresh;
+  $('#fee-from').oninput = $('#fee-through').oninput = filter.onchange = refresh;
   refresh();
 }
 
