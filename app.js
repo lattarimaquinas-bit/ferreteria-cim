@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '65';
+const CRM_VERSION = '66';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -227,7 +227,7 @@ function paymentApplications(id,amount,excludeId,beforeId) {
 }
 function field(label, name, value = '', type = 'text', extra = '') { return `<div class="field"><label for="${name}">${label}</label><input id="${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}></div>`; }
 function table(headers, rows, empty = 'Todavía no hay registros.') { return `<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${headers.length}" class="empty">${empty}</td></tr>`}</tbody></table></div>`; }
-function clientButton(c) { return `<div><button class="link" data-client="${esc(c.id)}">${esc(c.name)}</button>${c.cuit?`<br><small>CUIT ${esc(formatCuit(c.cuit))}</small>`:''}${c.zone?`<br><small>Zona: ${esc(c.zone)}</small>`:''}${c.email?`<br><small>${esc(c.email)}</small>`:''}<br><div class="actions"><button data-edit-client="${esc(c.id)}">Editar cliente</button><button data-statement="${esc(c.id)}">Estado de cuenta PDF</button><button data-delete-client="${esc(c.id)}">Eliminar cliente</button></div></div>`; }
+function clientButton(c) { return `<div><button class="link" data-client="${esc(c.id)}">${esc(c.name)}</button>${c.cuit?`<br><small>CUIT ${esc(formatCuit(c.cuit))}</small>`:''}${c.zone?`<br><small>Zona: ${esc(c.zone)}</small>`:''}${c.email?`<br><small>${esc(c.email)}</small>`:''}<br><div class="actions"><button data-edit-client="${esc(c.id)}">Editar cliente</button><button data-statement="${esc(c.id)}">Estado de cuenta PDF</button><button data-history-client="${esc(c.id)}">Historial del cliente</button><button data-delete-client="${esc(c.id)}">Eliminar cliente</button></div></div>`; }
 function paymentRows(payments) {return payments.map(p=>`<tr><td><div class="actions"><button class="primary" data-receipt="${esc(p.id)}">${p.voidedAt?'Recibo anulado':'Recibo PDF'}${p.receipt?` #${p.receipt.number}`:''}</button>${p.voidedAt?'<span class="badge pending">ANULADO · no afecta el saldo</span>':`<button data-edit-payment="${esc(p.id)}">Editar pago</button><button style="color:#a13f2c" data-void-payment="${esc(p.id)}">Borrar pago</button>`}</div>${paymentDetail(p)?`<small>${esc(paymentDetail(p))}</small>`:''}</td><td>${esc(p.receipt?.clientName||client(p.clientId)?.name)}</td><td>${prettyDate(p.date)}</td><td>${money(p.amount)}</td></tr>`).join('');}
 function orderRows(orders) { return orders.map(o=>`<tr><td><div class="actions"><button data-order="${esc(o.id)}">Ver #${esc(o.number)}</button><button data-edit-order="${esc(o.id)}">Editar pedido</button><button type="button" style="color:#a13f2c" data-delete-order="${esc(o.id)}">Eliminar pedido</button><button class="primary" data-pdf="${esc(o.id)}">Descargar PDF</button></div></td><td>${esc(client(o.clientId)?.name || 'Cliente')}</td><td>${prettyDate(o.date)}</td><td>${money(o.total)}</td><td><span class="badge ${o.status==='Pendiente'?'pending':''}">${esc(o.status)}</span></td></tr>`).join(''); }
 function followupPanel(today = date()) {
@@ -266,7 +266,7 @@ function render() {
     root.innerHTML = `<section class="panel"><div class="toolbar"><input id="search" placeholder="Buscar por código o descripción…" aria-label="Buscar productos"><button data-action="product">+ Nuevo producto</button></div><div id="results"></div></section>`;
     const update = () => { const q = $('#search').value.toLowerCase(); $('#results').innerHTML = table(['Código','Descripción','Precio de lista',''],db.products.filter(p=>`${p.code} ${p.name}`.toLowerCase().includes(q)).map(p=>`<tr><td>${esc(p.code)}</td><td>${esc(p.name)}</td><td>${money(p.price)}</td><td><button class="link" data-product="${esc(p.id)}">Editar</button></td></tr>`).join(''),'Cargá tus productos a mano o importá tu lista de Excel.'); }; $('#search').oninput = update; update();
   }
-  if (view === 'pedidos') root.innerHTML = `<section class="panel"><h2>Todos los pedidos</h2>${table(['Pedido','Cliente','Fecha','Total','Estado'],orderRows(db.orders.slice().reverse()))}</section>`;
+  if (view === 'pedidos') root.innerHTML = `<section class="panel"><div class="section-head"><h2>Todos los pedidos</h2><button type="button" data-action="client-history" data-history-kind="orders">Historial del cliente</button></div>${table(['Pedido','Cliente','Fecha','Total','Estado'],orderRows(db.orders.slice().reverse()))}</section>`;
   if (view === 'cuentas') renderAccounts(root);
   if (view === 'comisiones') renderCommissions(root);
   if (view === 'datos') renderData(root);
@@ -373,7 +373,7 @@ function showClient(id) {
   const c = client(id); if(!c)return;
   const movements = [...db.invoices.filter(i=>i.clientId===id).map(i=>({date:i.date,detail:`Factura ${i.number} · vence ${prettyDate(i.due)}`,amount:i.amount})),...activePayments(id).map(p=>({date:p.date,detail:`Pago · ${paymentDetail(p)||'Sin detalle'}`,amount:-p.amount}))].sort((a,b)=>a.date.localeCompare(b.date));
   modal(c.name,`<div class="actions"><span class="badge">Descuento: ${c.discount}%</span><button data-edit-client="${esc(id)}">Editar cliente</button><button class="primary" data-payment="${esc(id)}">Registrar pago</button></div><p>${esc(c.phone)}${c.address?` · <strong>Dirección fiscal (facturación):</strong> ${esc(c.address)}`:''}</p><p class="muted">${esc(c.notes)}</p>${c.followup?`<p class="notice">Seguimiento: ${prettyDate(c.followup)}</p>`:''}<small>SALDO ACTUAL · positivo: debe / negativo: a favor</small><div class="balance">${money(balance(id))}</div>${table(['Fecha','Movimiento','Importe'],`<tr><td>—</td><td>Saldo inicial</td><td>${money(c.opening)}</td></tr>`+movements.map(m=>`<tr><td>${prettyDate(m.date)}</td><td>${esc(m.detail)}</td><td>${money(m.amount)}</td></tr>`).join(''))}`);
-  $('#modal-body .actions').insertAdjacentHTML('beforeend',`<button data-statement="${esc(id)}">Estado de cuenta PDF</button>`);
+  $('#modal-body .actions').insertAdjacentHTML('beforeend',`<button data-statement="${esc(id)}">Estado de cuenta PDF</button><button data-history-client="${esc(id)}">Historial del cliente</button>`);
   $('#modal-body .actions').insertAdjacentHTML('beforeend','<button id="client-card-pdf">Imprimir ficha del cliente</button>');
   $('#modal-body .actions').insertAdjacentHTML('afterend',`<p>Plazo de pago: ${paymentTermLabel(c.paymentTermDays)} · Comisión: ${isCommissionRate(c.commissionRate)?esc(c.commissionRate)+' %':'Sin definir'} (${commissionModeLabel(db.commissionMode)})</p>`);
   $('#client-card-pdf').onclick = async () => {
@@ -413,6 +413,160 @@ function showClient(id) {
   $('#modal-body').insertAdjacentHTML('beforeend',`<h3 style="margin-top:20px">Pagos y recibos</h3>${table(['Recibo / acciones','Cliente','Fecha','Importe'],paymentRows(db.payments.filter(p=>p.clientId===id).slice().reverse()),'Todavía no hay pagos.')}`);
   $('#modal-body').insertAdjacentHTML('beforeend',`<h3 style="margin-top:20px">Facturas · días desde el vencimiento</h3>${table(invoiceHeaders,invoiceRows(invoiceBalances(id)),'No hay facturas registradas.')}`);
 }
+// Consulta de solo lectura: los saldos se calculan antes de filtrar por fecha.
+// Los pedidos nunca afectan la deuda ni las comisiones.
+function historyInvoiceState(i,today) {
+  if(i.pending===0)return {key:'paid',label:'Pagada'};
+  if(i.due<today)return {key:'overdue',label:'Vencida'};
+  if(i.due===today)return {key:'pending',label:'Vence hoy'};
+  return {key:'pending',label:i.paid>0?'Pago parcial':'Pendiente'};
+}
+function clientHistory(id,kind='invoices',from='',through='',status='all',today=date()) {
+  const customer=client(id);
+  if(!customer) return null;
+  if((from&&!Number.isFinite(invoiceDay(from)))||(through&&!Number.isFinite(invoiceDay(through)))||
+     (from&&through&&from>through)) throw Error('Revisá el rango de fechas.');
+  if(!['invoices','orders'].includes(kind))throw Error('Tipo de historial inválido.');
+  let rows;
+  if(kind==='invoices'){
+    rows=invoiceBalances(id).map(i=>{
+      const state=historyInvoiceState(i,today);
+      return {number:i.number,date:i.date,due:i.due,amount:i.amount,paid:i.paid,pending:i.pending,status:state.label,statusKey:state.key};
+    });
+    rows=rows.filter(i=>status==='all'||(status==='pending'?i.pending>0:status===i.statusKey));
+  }else{
+    rows=db.orders.filter(o=>o.clientId===id).map(o=>({number:String(o.number),date:o.date,amount:o.total,status:o.status,statusKey:o.status}));
+    rows=rows.filter(o=>status==='all'||o.statusKey===status);
+  }
+  rows=rows.filter(i=>(!from||i.date>=from)&&(!through||i.date<=through))
+    .sort((a,b)=>b.date.localeCompare(a.date)||b.number.localeCompare(a.number,'es',{numeric:true}));
+  const sum=k=>round(rows.reduce((total,row)=>total+(row[k]??0),0));
+  return {company:companyNames[companyId],customer:{name:customer.name,cuit:customer.cuit||''},kind,from,through,status,today,rows,
+    total:sum('amount'),paid:sum('paid'),pending:sum('pending')};
+}
+const historyStatusOptions={
+  invoices:[['all','Todas las facturas'],['paid','Pagadas'],['pending','Con saldo pendiente'],['overdue','Vencidas']],
+  orders:[['all','Todos los pedidos'],['Pendiente','Pendientes'],['Preparado','Preparados'],['Entregado','Entregados']]
+};
+const historyHeaders={
+  invoices:['Factura','Emisión','Vencimiento','Importe','Pagado','Pendiente','Estado'],
+  orders:['Pedido','Fecha','Total del pedido','Estado']
+};
+function historySummary(history){
+  const isInvoice=history.kind==='invoices';
+  return isInvoice
+    ? `Facturas: ${history.rows.length} · Total facturado: ${money(history.total)} · Pagado: ${money(history.paid)} · Pendiente: ${money(history.pending)}`
+    : `Pedidos: ${history.rows.length} · Total de pedidos: ${money(history.total)}`;
+}
+function historyNotes(kind){
+  return kind==='invoices'
+    ? 'Los importes pagados y pendientes reflejan los pagos registrados al consultar; el período filtra fechas de emisión. No es el saldo total de la cuenta (no incluye saldo inicial ni anticipos fuera de las facturas).'
+    : 'Los pedidos son informativos. No representan facturación, deuda ni comisiones.';
+}
+function showClientHistory(id='',kind='invoices') {
+  if(storageBlocked)return toast('No se pudieron leer los datos de esta empresa.');
+  if(!db.clients.length)return toast('No hay clientes en la empresa activa.');
+  const currentKey=KEY, customers=db.clients.slice().sort((a,b)=>a.name.localeCompare(b.name,'es'));
+  modal('Historial del cliente',`<div class="field"><label for="history-client">Cliente</label><div style="display:flex;gap:.4rem"><select style="min-width:0;flex:1" id="history-client"><option value="">Seleccionar…</option>${customers.map(c=>`<option value="${esc(c.id)}" ${c.id===id?'selected':''}>${esc(c.name)}${c.cuit?' · CUIT '+esc(formatCuit(c.cuit)):''}</option>`).join('')}</select><button type="button" id="find-client" aria-controls="client-finder" aria-expanded="false">Buscar</button></div><div id="client-finder" hidden><input id="client-query" aria-label="Buscar cliente" placeholder="Escribí nombre o CUIT…"><div id="client-matches" style="max-height:12rem;overflow:auto"></div></div></div>
+  <div class="form-grid"><div class="field"><label for="history-kind">Historial de</label><select id="history-kind"><option value="invoices">Facturas</option><option value="orders">Pedidos</option></select></div><div class="field"><label for="history-status">Estado</label><select id="history-status"></select></div>
+  ${field('Desde (opcional)','history-from','','date')}${field('Hasta (opcional)','history-to','','date')}</div>
+  <div class="actions"><button type="button" id="history-reset">Limpiar filtros</button><button type="button" class="primary" id="history-pdf" disabled>Generar PDF</button></div>
+  <div id="history-results" style="margin-top:16px"></div><p class="help">Consulta de solo lectura · No modifica registros.</p>`);
+  const select=$('#history-client'),mode=$('#history-kind'),status=$('#history-status'),
+      from=$('#history-from'),through=$('#history-to'),result=$('#history-results'),pdf=$('#history-pdf');
+  mode.value=kind==='orders'?'orders':'invoices';
+  const filters=()=>{status.innerHTML=historyStatusOptions[mode.value].map(([key,label])=>`<option value="${key}">${label}</option>`).join('');};
+  let snapshot=null;
+  function update(){
+    snapshot=null;pdf.disabled=true;
+    if(KEY!==currentKey)return;
+    if(!select.value){result.innerHTML='<p class="help">Seleccioná un cliente para ver su historial.</p>';return;}
+    try{
+      snapshot=clientHistory(select.value,mode.value,from.value,through.value,status.value);
+      if(!snapshot){result.innerHTML='<p class="help">No se encontró ese cliente.</p>';return;}
+      const isInvoice=snapshot.kind==='invoices';
+      const rows=snapshot.rows.map(r=>`<tr><td>${esc(r.number)}</td><td>${prettyDate(r.date)}</td>${isInvoice?`<td>${prettyDate(r.due)}</td>`:''}<td>${money(r.amount)}</td>${isInvoice?`<td>${money(r.paid)}</td><td>${money(r.pending)}</td>`:''}<td><span class="badge ${r.statusKey==='overdue'?'overdue-alert':isInvoice&&r.pending>0?'invoice-current':!isInvoice&&r.statusKey==='Pendiente'?'pending':''}">${esc(r.status)}</span></td></tr>`).join('');
+      result.innerHTML=`<h3>${esc(snapshot.customer.name)} · ${isInvoice?'Facturas':'Pedidos'}</h3><p><strong>${esc(historySummary(snapshot))}</strong></p>${table(historyHeaders[snapshot.kind],rows,'No hay registros para estos filtros.')}<p class="help">${esc(historyNotes(snapshot.kind))}</p>`;
+      pdf.disabled=!snapshot.rows.length;
+    }catch(error){result.innerHTML=`<p class="notice" role="alert">${esc(error.message)}</p>`;}
+  }
+  bindClientFinder(select,{search:clientSearch,label:c=>c.name+(c.cuit?' · CUIT '+formatCuit(c.cuit):'')});
+  select.onchange=update;mode.onchange=()=>{filters();update();};status.onchange=update;
+  from.oninput=update;through.oninput=update;
+  $('#history-reset').onclick=()=>{from.value='';through.value='';status.value='all';update();};
+  pdf.onclick=async()=>{
+    if(!snapshot?.rows.length||KEY!==currentKey)return;
+    const report=snapshot;pdf.disabled=true;pdf.textContent='Preparando…';
+    try{
+      const JsPDF=await loadPdfLibrary();
+      if(KEY!==currentKey||!pdf.isConnected||!$('#modal').open||snapshot!==report)return;
+      const doc=buildClientHistoryPdf(report,JsPDF);
+      const safe=value=>String(value).replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,80);
+      presentPdf(doc,`${safe(report.company)}-historial-${report.kind==='invoices'?'facturas':'pedidos'}-${safe(report.customer.name)}-${report.today}.pdf`,'Historial del cliente');
+    }catch(error){alert('No se pudo generar el historial PDF. '+error.message);}
+    finally{if(pdf.isConnected){pdf.textContent='Generar PDF';pdf.disabled=!snapshot?.rows.length;}}
+  };
+  filters();update();
+}
+function buildClientHistoryPdf(history,JsPDF) {
+  const doc=new JsPDF({unit:'mm',format:'a4',orientation:'landscape'});
+  const invoices=history.kind==='invoices', title=invoices?'Historial de facturas':'Historial de pedidos';
+  const cols=invoices?[46,27,29,42,42,43,44]:[66,53,79,75];
+  const left=12,width=cols.reduce((a,b)=>a+b,0),right=left+width;
+  const text=v=>String(v??'').replace(/[  ]/g,' ').replace(/−/g,'-');
+  const amountCols=invoices?[3,4,5]:[2];
+  const dateRange=[history.from&&'Desde '+prettyDate(history.from),history.through&&'Hasta '+prettyDate(history.through)].filter(Boolean).join(' / ')||'Todas las fechas';
+  const status=historyStatusOptions[history.kind].find(([key])=>key===history.status)?.[1]||history.status;
+  let y,firstRow;
+  const bottom=179,lineHeight=4.2;
+  doc.setProperties({title:`${history.company} - ${title} - ${history.customer.name}`,author:history.company});
+  const line=(values,at)=>{
+    let x=left;
+    cols.forEach((w,i)=>{if(values[i])doc.text(values[i],amountCols.includes(i)?x+w-2:x+2,at,{align:amountCols.includes(i)?'right':'left'});x+=w;});
+  };
+  const block=(value,size,bold=false)=>{
+    doc.setFont('helvetica',bold?'bold':'normal');doc.setFontSize(size);
+    const lines=doc.splitTextToSize(text(value),width);doc.text(lines,left,y);y+=lines.length*(size>11?6:4.5)+2;
+  };
+  function heading(){
+    y=13;
+    block(history.company+' · '+title,15,true);
+    block('Cliente: '+history.customer.name+(history.customer.cuit?' · CUIT '+formatCuit(history.customer.cuit):''),11,true);
+    block(dateRange+' | '+status+' | Consulta: '+prettyDate(history.today),9);
+    doc.setFontSize(9);doc.setFont('helvetica','bold');doc.setFillColor(232,239,235);doc.rect(left,y-3.5,width,6.5,'F');
+    line(historyHeaders[history.kind],y+1);y+=4.5;firstRow=y;
+    doc.setFont('helvetica','normal');
+  }
+  function nextPage(){doc.addPage();heading();}
+  heading();
+  for(const [index,row] of history.rows.entries()){
+    const values=invoices?[row.number,prettyDate(row.date),prettyDate(row.due),money(row.amount),money(row.paid),money(row.pending),row.status]
+      :[row.number,prettyDate(row.date),money(row.amount),row.status];
+    const cells=values.map((v,i)=>doc.splitTextToSize(text(v),cols[i]-4));
+    const count=Math.max(...cells.map(c=>c.length));
+    if(y>firstRow&&y+count*lineHeight+1.2>bottom)nextPage();
+    for(let offset=0;offset<count;){
+      const available=Math.floor((bottom-y-1.2)/lineHeight);
+      if(available<1){nextPage();continue;}
+      const n=Math.min(available,count-offset),h=n*lineHeight+1.2;
+      if(index%2){doc.setFillColor(246,248,247);doc.rect(left,y,width,h,'F');}
+      for(let j=0;j<n;j++)line(cells.map(c=>c[offset+j]),y+3.5+j*lineHeight);
+      y+=h;offset+=n;
+    }
+  }
+  if(!history.rows.length)block('No hay registros para estos filtros.',10);
+  if(y+11>bottom)nextPage();
+  doc.setDrawColor(178,195,186);doc.line(left,y+1,right,y+1);y+=7;
+  block(historySummary(history),10,true);
+  const pages=doc.getNumberOfPages();
+  for(let page=1;page<=pages;page++){
+    doc.setPage(page);doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(90);
+    doc.text(doc.splitTextToSize(text(historyNotes(history.kind)),width-20),left,193);
+    doc.text(`${page} / ${pages}`,right,203,{align:'right'});
+  }
+  return doc;
+}
+
 function chooseStatementPeriod(id) {
   const customer = client(id);
   if (!customer) return;
@@ -598,7 +752,7 @@ async function printPendingInvoices() {
   } catch(error){alert('No se pudo generar el PDF. '+error.message);}
 }
 function renderAccounts(root) {
-  root.innerHTML=`<div class="notice"><strong>Control de facturas ya emitidas, no facturación.</strong> Los pedidos no suman deuda, incluidos los anteriores. Se conservan los saldos iniciales y pagos registrados. Los pagos se aplican primero al saldo inicial y luego a las facturas más antiguas por fecha de emisión.</div><section class="panel"><div class="toolbar"><input id="invoice-search" placeholder="Buscar factura o cliente…" aria-label="Buscar facturas"><button class="primary" data-action="invoice">+ Cargar factura</button><button data-action="account-payment">Registrar pago</button></div><div class="invoice-controls"><div class="field"><label for="invoice-filter">Mostrar</label><select id="invoice-filter"><option value="all">Todas las facturas</option><option value="pending">Pendientes</option><option value="overdue">Vencidas pendientes</option><option value="paid">Pagadas</option></select></div><button type="button" id="print-pending-invoices" aria-describedby="print-pending-scope">PDF de facturas pendientes</button></div><p class="help" id="print-pending-scope">Imprime las facturas con saldo de la empresa activa, sin aplicar la búsqueda ni los filtros.</p><div id="invoice-results"></div></section><section class="panel" style="margin-top:20px"><h2>Saldos por cliente</h2><div id="account-balances"></div></section>`;
+  root.innerHTML=`<div class="notice"><strong>Control de facturas ya emitidas, no facturación.</strong> Los pedidos no suman deuda, incluidos los anteriores. Se conservan los saldos iniciales y pagos registrados. Los pagos se aplican primero al saldo inicial y luego a las facturas más antiguas por fecha de emisión.</div><section class="panel"><div class="toolbar"><input id="invoice-search" placeholder="Buscar factura o cliente…" aria-label="Buscar facturas"><button class="primary" data-action="invoice">+ Cargar factura</button><button data-action="account-payment">Registrar pago</button><button type="button" data-action="client-history">Historial del cliente</button></div><div class="invoice-controls"><div class="field"><label for="invoice-filter">Mostrar</label><select id="invoice-filter"><option value="all">Todas las facturas</option><option value="pending">Pendientes</option><option value="overdue">Vencidas pendientes</option><option value="paid">Pagadas</option></select></div><button type="button" id="print-pending-invoices" aria-describedby="print-pending-scope">PDF de facturas pendientes</button></div><p class="help" id="print-pending-scope">Imprime las facturas con saldo de la empresa activa, sin aplicar la búsqueda ni los filtros.</p><div id="invoice-results"></div></section><section class="panel" style="margin-top:20px"><h2>Saldos por cliente</h2><div id="account-balances"></div></section>`;
   root.insertAdjacentHTML('beforeend','<section class="panel" style="margin-top:20px"><h2>Pagos y recibos</h2><div id="receipt-history"></div></section>');
   root.insertAdjacentHTML('afterbegin',zoneDebtPanel());
   const update=()=>{
@@ -1845,6 +1999,8 @@ document.addEventListener('click',e=>{
   if(b.dataset.pdf)downloadOrderPdf(b.dataset.pdf,b);
   if(b.dataset.receipt)downloadReceiptPdf(b.dataset.receipt,b);
   if(b.dataset.statement)chooseStatementPeriod(b.dataset.statement);
+  if(b.dataset.historyClient)showClientHistory(b.dataset.historyClient);
+  if(b.dataset.action==='client-history')showClientHistory('',b.dataset.historyKind);
   if(b.dataset.editPayment)editPayment(b.dataset.editPayment);
   if(b.dataset.voidPayment)voidPayment(b.dataset.voidPayment);
   if(b.dataset.invoice)editInvoice(b.dataset.invoice);
