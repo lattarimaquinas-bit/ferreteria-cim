@@ -171,10 +171,8 @@ function previewCommissionMode(targetMode) {
       if(!fresh()) throw Error('Los datos o la empresa cambiaron. Volvé a revisar.');
       const copyKey=recoveryPrefix(key)+createdAt+':'+uid();
       const copy=JSON.stringify({company,createdAt,raw,checksum});
-      localStorage.setItem(copyKey,copy);
-      if(localStorage.getItem(copyKey)!==copy) throw Error('No se pudo verificar el respaldo previo.');
-      if(!fresh()) throw Error('Los datos o la empresa cambiaron. Volvé a revisar.');
-      if(!persist(plan.next)) {button.disabled=false;return;}
+      await writeWithRecovery(key,original,plan.next,copyKey,copy,fresh);
+      db=plan.next;
       close();render();
       if(view==='comisiones'){
         $('#fee-from').value=from;$('#fee-through').value=through;$('#fee-from').oninput();

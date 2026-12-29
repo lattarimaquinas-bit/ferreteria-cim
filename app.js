@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '70';
+const CRM_VERSION = '71';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -1779,18 +1779,96 @@ async function inspectBackup(raw) {
   return {source:source ?? {id:backup.company,name:backup.companyName},backup,counts,newCompany:local&&!source};
 }
 function recoveryPrefix(key) { return `${key}:pre-restore:`; }
-function replaceFromBackup(backup,destination,key,original,copy) {
-  if (destination!==BACKUP_COMPANIES[companyId] || key!==KEY || backup.company!==destination.id) {
-    throw Error('Cambió la empresa activa. Volvé a abrir el respaldo.');
+// The small localStorage quota is shared by every company and previous copy.
+// Archive exact copies in IndexedDB when that quota is exhausted; never remove
+// a local copy until the committed archive has been read back byte-for-byte.
+function isRecoveryQuota(error) {
+  return error?.name==='QuotaExceededError' || error?.name==='NS_ERROR_DOM_QUOTA_REACHED' || error?.code===22 || error?.code===1014;
+}
+function recoveryKeys(prefix) {
+  const keys=[];
+  for(let i=0;i<localStorage.length;i++) {
+    const k=localStorage.key(i);
+    if(k?.startsWith(prefix))keys.push(k);
   }
-  if (localStorage.getItem(key)!==original) throw Error('Los datos de destino cambiaron. Volvé a abrir el respaldo.');
+  return keys;
+}
+function openRecoveryArchive() {
+  return new Promise((resolve,reject)=>{
+    if(!globalThis.indexedDB) return reject(Error('No hay espacio para guardar una copia previa de forma segura.'));
+    const req=indexedDB.open('ferreteria-cim-recovery-v1',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('copies');
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error || Error('No se pudo abrir el archivo de copias previas.'));
+    req.onblocked=()=>reject(Error('Cerrá las otras ventanas del CRM y volvé a intentar.'));
+  });
+}
+async function archiveOperation(mode,operation) {
+  const archive=await openRecoveryArchive();
+  try {
+    return await new Promise((resolve,reject)=>{
+      const tx=archive.transaction('copies',mode);
+      let result;
+      tx.oncomplete=()=>resolve(result);
+      tx.onabort=tx.onerror=()=>reject(tx.error || Error('No se pudo guardar la copia previa.'));
+      try {
+        const request=operation(tx.objectStore('copies'));
+        request.onsuccess=()=>{result=request.result;};
+        request.onerror=()=>reject(request.error);
+      } catch(e){reject(e);}
+    });
+  } finally {archive.close();}
+}
+const archiveGet=key=>archiveOperation('readonly',store=>store.get(key));
+const archiveKeys=()=>archiveOperation('readonly',store=>store.getAllKeys());
+async function archiveCopy(key,raw) {
+  const existing=await archiveGet(key);
+  if(existing!==undefined && existing!==raw) throw Error('Ya existe otra copia con ese identificador.');
+  if(existing===undefined) await archiveOperation('readwrite',store=>store.add(raw,key));
+  if(await archiveGet(key)!==raw) throw Error('No se pudo verificar la copia previa archivada.');
+}
+async function archiveLegacyCopies() {
+  // Only CIM recovery keys, never active company data or another app's keys.
+  const keys=recoveryKeys('ferreteria-crm-v1').filter(k=>/^ferreteria-crm-v1(?:-company-(?:[23]|local-[a-f0-9-]+))?:pre-restore:/.test(k));
+  for(const k of keys) {
+    const raw=localStorage.getItem(k);
+    if(raw===null)continue;
+    await archiveCopy(k,raw);
+    if(localStorage.getItem(k)===raw)localStorage.removeItem(k);
+  }
+}
+async function saveRecoveryCopy(key,raw) {
+  try {
+    localStorage.setItem(key,raw);
+    if(localStorage.getItem(key)!==raw) throw Error('No se pudo verificar la copia previa.');
+  } catch(error) {
+    if(!isRecoveryQuota(error))throw error;
+    await archiveCopy(key,raw);
+    await archiveLegacyCopies();
+  }
+}
+async function writeWithRecovery(key,original,next,copyKey,copy,fresh) {
+  const check=()=>{if(!fresh()) throw Error('Cambió la empresa activa o se cerró la confirmación. Volvé a abrir el respaldo.'); if(localStorage.getItem(key)!==original) throw Error('Los datos de destino cambiaron. Volvé a abrir el respaldo.');};
+  check();
+  await saveRecoveryCopy(copyKey,copy);
+  check();
+  try {localStorage.setItem(key,JSON.stringify(next));}
+  catch(error) {
+    if(!isRecoveryQuota(error))throw error;
+    await archiveLegacyCopies();
+    check();
+    try {localStorage.setItem(key,JSON.stringify(next));}
+    catch(e) {
+      if(isRecoveryQuota(e))throw Error('El espacio del navegador sigue siendo insuficiente para los datos nuevos. Conservá el respaldo y no borres los datos del navegador.');
+      throw e;
+    }
+  }
+}
+async function replaceFromBackup(backup,destination,key,original,copy,stillOpen=()=>true) {
+  const fresh=()=>stillOpen()&&destination===BACKUP_COMPANIES[companyId]&&key===KEY&&backup.company===destination.id;
   const next = {...backup.data,invoices:backup.data.invoices ?? []};
   const copyKey = `${recoveryPrefix(key)}${copy.createdAt}:${uid()}`;
-  const recovery = JSON.stringify(copy);
-  localStorage.setItem(copyKey,recovery);
-  if (localStorage.getItem(copyKey)!==recovery) throw Error('No se pudo verificar la copia previa.');
-  if (localStorage.getItem(key)!==original) throw Error('Los datos de destino cambiaron. Volvé a abrir el respaldo.');
-  localStorage.setItem(key,JSON.stringify(next));
+  await writeWithRecovery(key,original,next,copyKey,JSON.stringify(copy),fresh);
   db = next;
   storageBlocked = false;
 }
@@ -1842,7 +1920,7 @@ async function previewRestore(input) {
         const company = destination.id;
         const checksum = await sha256([company,createdAt,raw]);
         if (!confirmButton.isConnected || !$('#modal').open) return;
-        replaceFromBackup(backup,destination,key,original,{company,createdAt,raw,checksum});
+        await replaceFromBackup(backup,destination,key,original,{company,createdAt,raw,checksum},()=>confirmButton.isConnected&&$('#modal').open);
       } catch (error) {
         if (!confirmButton.isConnected || !$('#modal').open) return;
         close();
@@ -1863,39 +1941,38 @@ async function previewRestore(input) {
   }
 }
 function renderRecoveryCopies() {
-  const prefix = recoveryPrefix(KEY);
-  const copies = [];
-  try {
-    for (let index=0; index<localStorage.length; index++) {
-      const key = localStorage.key(index);
-      if (key?.startsWith(prefix)) copies.push(key);
-    }
-  } catch { return; }
-  if (!copies.length) return;
-  const panel = $('#recovery-copies');
-  panel.hidden = false;
-  panel.innerHTML = `<label for="recovery-copy">Copias previas de esta empresa</label>
-    <select id="recovery-copy">${copies.sort().reverse().map(key=>{
-      const stamp = key.slice(prefix.length,prefix.length+24);
-      return `<option value="${esc(key)}">${esc(new Date(stamp).toLocaleString('es-AR'))}</option>`;
-    }).join('')}</select><button id="download-recovery">Descargar copia previa</button>`;
-  $('#download-recovery').onclick = async () => {
-    const key = KEY;
-    try {
-      const {company,createdAt,raw,checksum} = JSON.parse(localStorage.getItem($('#recovery-copy').value));
-      if (company!==BACKUP_COMPANIES[companyId].id || typeof raw!=='string') throw Error('No se pudo leer la copia previa.');
-      if (checksum!==await sha256([company,createdAt,raw])) throw Error('La huella de integridad de la copia previa no coincide.');
-      if (KEY!==key) return;
-      let data;
-      try { data = JSON.parse(raw); validateBackup(data); }
-      catch {
-        download(`copia-previa-original-${createdAt.slice(0,10)}.txt`,raw,'text/plain');
-        return;
-      }
-      const backup = await makeBackup(data,company,createdAt);
-      if (KEY===key) download(`copia-previa-${createdAt.slice(0,10)}.json`,JSON.stringify(backup,null,2),'application/json');
-    } catch (error) { alert(error.message); }
+  const owner=companyId, companyKey=KEY, prefix=recoveryPrefix(companyKey), panel=$('#recovery-copies');
+  let localKeys=[];
+  try {localKeys=recoveryKeys(prefix);} catch {}
+  const show=keys=>{
+    if(KEY!==companyKey || !panel.isConnected || $('#recovery-copies')!==panel || !keys.length)return;
+    const selected=panel.querySelector('#recovery-copy')?.value;
+    panel.hidden=false;
+    panel.innerHTML = `<label for="recovery-copy">Copias previas de esta empresa</label>
+      <select id="recovery-copy">${keys.sort().reverse().map(key=>{
+        const stamp = key.slice(prefix.length,prefix.length+24);
+        return `<option value="${esc(key)}">${esc(new Date(stamp).toLocaleString('es-AR'))}</option>`;
+      }).join('')}</select><button id="download-recovery">Descargar copia previa</button>`;
+    if(selected && keys.includes(selected))$('#recovery-copy').value=selected;
+    $('#download-recovery').onclick=async()=>{
+      try {
+        const selectedKey=$('#recovery-copy').value;
+        if(!selectedKey.startsWith(prefix))throw Error('La copia pertenece a otra empresa.');
+        const stored=localStorage.getItem(selectedKey) ?? await archiveGet(selectedKey);
+        const {company,createdAt,raw,checksum}=JSON.parse(stored);
+        if(company!==BACKUP_COMPANIES[owner].id||typeof raw!=='string')throw Error('No se pudo leer la copia previa.');
+        if(checksum!==await sha256([company,createdAt,raw]))throw Error('La huella de integridad de la copia previa no coincide.');
+        if(KEY!==companyKey)return;
+        let data;
+        try {data=JSON.parse(raw);validateBackup(data);}
+        catch {download(`copia-previa-original-${createdAt.slice(0,10)}.txt`,raw,'text/plain');return;}
+        const backup=await makeBackup(data,company,createdAt);
+        if(KEY===companyKey)download(`copia-previa-${createdAt.slice(0,10)}.json`,JSON.stringify(backup,null,2),'application/json');
+      }catch(error){alert(error.message);}
+    };
   };
+  show(localKeys.slice());
+  if(globalThis.indexedDB)archiveKeys().then(keys=>show([...new Set([...recoveryKeys(prefix),...keys.filter(k=>typeof k==='string'&&k.startsWith(prefix))])])).catch(()=>{});
 }
 function renderData(root) {
   root.innerHTML=`<div class="notice">Los datos se guardan solo en este navegador, no en la nube. Borrar sus datos elimina la información de la app. Descargá un respaldo seguido y guardalo en Archivos.</div><div class="grid"><section class="panel"><h2>Importar desde Excel</h2><p>Productos con código, descripción y precio. Clientes con teléfono, dirección, descuento y saldo inicial. Sin stock.</p><div class="field"><label for="import-type">¿Qué vas a importar?</label><select id="import-type"><option value="products">Productos</option><option value="clients">Clientes</option></select></div><label class="file-button">Elegir Excel o CSV<input id="import-file" type="file" accept=".xlsx,.xls,.csv"></label><p class="help">Elegí una hoja y asociá sus columnas antes de confirmar. Los productos se actualizan por código. Los clientes se actualizan por nombre exacto, sin distinguir mayúsculas; usá nombres únicos.</p><button id="template">Descargar plantilla CSV</button><p class="help">Excel (.xlsx/.xls) requiere conexión para cargar el lector. CSV funciona sin esa biblioteca.</p></section><section class="panel"><h2>Respaldo completo</h2><p>Incluye clientes, descuentos, productos, pedidos y pagos.</p><div class="stack"><button id="backup" class="primary">Descargar respaldo (.json)</button><label class="file-button">Restaurar respaldo<input id="restore" type="file" accept=".json"></label></div><p class="help">Restaurar reemplaza todos los datos actuales, con confirmación previa.</p></section></div>`;
