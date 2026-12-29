@@ -110,6 +110,82 @@ function commissionModeLocked(data) {
     .some(m=>m.commission?.rate>0);
 }
 
+// Recalculation is a complete replacement of the accounting basis, never an
+// addition to existing commissions. Keep recorded rates; only use current
+// customer rates for movements without saved conditions. Voided receipts stay
+// untouched and are never counted. This plan is read-only until confirmed.
+function planCommissionMode(data,targetMode) {
+  if(!['invoice','payment'].includes(targetMode)) throw Error('Modalidad inválida.');
+  const next=structuredClone(data), rates=new Map(data.clients.map(c=>[c.id,c.commissionRate]));
+  next.commissionMode=targetMode;
+  const beforeRows=periodCommissionRows(data,'','');
+  let savedRates=0,currentRates=0,missing=0,eligibleCount=0;
+  function apply(m,eligible) {
+    const saved=isCommissionRate(m.commission?.rate);
+    if(!saved&&!eligible)return;
+    const rate=saved?m.commission.rate:rates.get(m.clientId);
+    if(isCommissionRate(rate)) {
+      m.commission={mode:targetMode,rate};
+      if(eligible){eligibleCount++;if(saved)savedRates++;else currentRates++;}
+    } else if(eligible) missing++;
+  }
+  for(const i of next.invoices||[]) apply(i,targetMode==='invoice');
+  for(const p of next.payments) if(!p.voidedAt) apply(p,targetMode==='payment');
+  const afterRows=periodCommissionRows(next,'','');
+  const sum=rows=>round(rows.reduce((total,r)=>total+r.fee,0));
+  return {next,before:sum(beforeRows),after:sum(afterRows),beforeCount:beforeRows.length,
+    eligibleCount,savedRates,currentRates,missing};
+}
+
+function previewCommissionMode(targetMode) {
+  if(storageBlocked) return alert('El almacenamiento está bloqueado para proteger los datos.');
+  const owner=companyId,key=KEY,before=JSON.stringify(db);
+  let plan,original;
+  try {
+    original=localStorage.getItem(key);
+    if(!original) throw Error('No se encontró el registro de la empresa.');
+    const stored=JSON.parse(original);stored.invoices??=[];
+    if(JSON.stringify(stored)!==before) throw Error('Los datos cambiaron en otra ventana. Actualizá la app.');
+    plan=planCommissionMode(db,targetMode);
+    validateBackup(plan.next);
+  } catch(error) { return alert('No se pudo preparar el recálculo. '+error.message); }
+  const from=$('#fee-from').value,through=$('#fee-through').value;
+  modal('Cambiar modalidad y recalcular',`<p>Empresa: <strong>${esc(companyNames[owner])}</strong></p>
+    <p>De <strong>${commissionModeLabel(db.commissionMode)}</strong> a <strong>${commissionModeLabel(targetMode)}</strong>.</p>
+    <p>Se recalcularán las comisiones de esta empresa en todas las fechas; no se suman ambas modalidades.</p>
+    <div class="cards"><div class="card"><small>Total actual (${plan.beforeCount} movimientos)</small><div class="value">${money(plan.before)}</div></div><div class="card accent"><small>Nuevo total (${plan.eligibleCount} movimientos)</small><div class="value">${money(plan.after)}</div></div></div>
+    <p><strong>Diferencia: ${money(round(plan.after-plan.before))}</strong></p>
+    <p>Se conserva el porcentaje guardado de ${plan.savedRates} movimiento(s); se usa el porcentaje actual del cliente en ${plan.currentRates} sin tasa anterior. ${plan.missing} sin porcentaje quedan pendientes.</p>
+    <p class="notice">Esto sustituye las liquidaciones anteriores del CRM; si alguna ya fue pagada, revisá la diferencia antes de confirmar. No cambia facturas, importes, saldos, recibos ni comisiones de otras empresas. Se guardará una copia recuperable de los datos anteriores en este navegador.</p>
+    <div class="form-actions"><button type="button" id="mode-recalc-cancel">Cancelar</button><button type="button" class="primary" id="mode-recalc-confirm">Confirmar cambio y recalcular</button></div>`);
+  $('#mode-recalc-cancel').onclick=close;
+  const button=$('#mode-recalc-confirm');
+  const fresh=()=>button.isConnected&&$('#modal').open&&companyId===owner&&KEY===key&&!storageBlocked&&JSON.stringify(db)===before&&localStorage.getItem(key)===original;
+  button.onclick=async()=>{
+    button.disabled=true;
+    try {
+      if(!fresh()) throw Error('Los datos o la empresa cambiaron. Volvé a revisar.');
+      // Reuse the existing verified recovery-copy format and download route.
+      const createdAt=new Date().toISOString(),company=BACKUP_COMPANIES[owner].id,raw=original;
+      const checksum=await sha256([company,createdAt,raw]);
+      if(!fresh()) throw Error('Los datos o la empresa cambiaron. Volvé a revisar.');
+      const copyKey=recoveryPrefix(key)+createdAt+':'+uid();
+      const copy=JSON.stringify({company,createdAt,raw,checksum});
+      localStorage.setItem(copyKey,copy);
+      if(localStorage.getItem(copyKey)!==copy) throw Error('No se pudo verificar el respaldo previo.');
+      if(!fresh()) throw Error('Los datos o la empresa cambiaron. Volvé a revisar.');
+      if(!persist(plan.next)) {button.disabled=false;return;}
+      close();render();
+      if(view==='comisiones'){
+        $('#fee-from').value=from;$('#fee-through').value=through;$('#fee-from').oninput();
+      }
+      toast('Modalidad actualizada. Comisiones recalculadas y copia previa guardada.');
+    } catch(error) {
+      if(button.isConnected&&$('#modal').open){button.disabled=false;alert('No se aplicó el recálculo. '+error.message);}
+    }
+  };
+}
+
 function commissionTerms(customer) {
   if (!db.commissionMode || !isCommissionRate(customer?.commissionRate)) return undefined;
   return {mode:db.commissionMode, rate:customer.commissionRate};
@@ -263,7 +339,7 @@ function buildCommissionPeriodPdf(report,JsPDF) {
 function renderCommissionPeriod(root) {
   root.insertAdjacentHTML('afterbegin', `<section class="panel"><div class="toolbar"><h2>Liquidación por período</h2><button type="button" data-action="bulk-commission">Comisión masiva</button></div>
     <label>Modalidad de esta empresa <select id="fee-mode"><option value="" disabled>Seleccionar…</option><option value="invoice">Sobre facturado</option><option value="payment">Sobre cobrado</option></select></label>
-    <p class="help">Configurá la modalidad de la empresa y el porcentaje en la ficha de cada cliente antes de registrar movimientos. Se conserva la tasa de cada factura o pago nuevo. Las operaciones antiguas sin tasa guardada no se incluyen automáticamente.</p>
+    <p class="help">Configurá la modalidad de la empresa y el porcentaje en la ficha de cada cliente. Se conserva la tasa de cada factura o pago nuevo. Al cambiar la modalidad podrás revisar y confirmar el recálculo histórico.</p>
     <p class="help" id="fee-mode-help"></p>
     <label>Consultar comisiones <select id="fee-report-filter"><option value="all">Todas</option><option value="invoice">Sobre facturado</option><option value="payment">Sobre cobrado</option></select></label>
     <p class="help">Este filtro solo consulta comisiones ya registradas; no cambia la modalidad de la empresa ni recalcula movimientos.</p>
@@ -272,17 +348,17 @@ function renderCommissionPeriod(root) {
   const mode = $('#fee-mode'), filter=$('#fee-report-filter'), pdf=$('#fee-pdf'), reportKey=KEY;
   let currentReport=null;
   mode.value = db.commissionMode || '';
-  const locked = commissionModeLocked(db) && Boolean(db.commissionMode);
-  mode.disabled = locked;
-  $('#fee-mode-help').textContent=locked
-    ? 'La modalidad está protegida porque ya hay movimientos con comisión. Así no se vuelve a liquidar un cobro de una factura comisionada.'
-    : 'Sobre facturado: fecha de emisión. Sobre cobrado: fecha de recepción del pago, por el total registrado, cualquiera sea el medio.';
+  mode.disabled = storageBlocked;
+  $('#fee-mode-help').textContent='Sobre facturado: fecha de emisión. Sobre cobrado: fecha de recepción del pago. El cambio de una modalidad ya elegida requiere confirmación y respaldo, y recalcula el histórico sin duplicar comisiones.';
   mode.onchange = () => {
-    if (locked || !['invoice','payment'].includes(mode.value) ||
-        !commit(next => { next.commissionMode = mode.value; })) {
-      mode.value = db.commissionMode || '';
-    }
-    refresh();
+    const selected=mode.value;
+    mode.value=db.commissionMode||'';
+    if(storageBlocked||!['invoice','payment'].includes(selected)||selected===db.commissionMode)return;
+    // Initial setup retains the existing manual-assignment workflow.
+    if(!db.commissionMode&&!commissionModeLocked(db)){
+      if(commit(next=>{next.commissionMode=selected;}))mode.value=selected;
+      refresh();
+    } else previewCommissionMode(selected);
   };
   function refresh() {
     const from = $('#fee-from').value, through = $('#fee-through').value;

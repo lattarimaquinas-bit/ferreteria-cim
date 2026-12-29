@@ -53,8 +53,8 @@ with sync_playwright() as p:
     t=report();assert all(s in t for s in ['Bonfigli','Liquidación de comisiones','Cliente ficticio A','Sobre cobrado','19.000,00','7.000,00','12.000,00','No incluye 1 movimiento(s)']),t
     assert all(s not in t for s in ['63.000,00','24.000,00','28.000,00','FACT-NO-DUPLICA','Otro cliente']),t
     assert stored()==initial
-    # Reporting filter stays available independently of the locked accounting mode.
-    expect(page.locator('#fee-mode')).to_be_disabled()
+    # Reporting filter stays available independently of the accounting mode.
+    expect(page.locator('#fee-mode')).to_be_enabled()
     page.locator('#fee-report-filter').select_option('invoice')
     expect(page.locator('#fee-results .card.accent')).to_contain_text('0,00')
     expect(page.locator('#fee-results')).to_contain_text('Sin comisiones registradas sobre facturado')
@@ -98,6 +98,6 @@ with sync_playwright() as p:
     page.locator('#fee-report-filter').select_option('invoice')
     t=report();assert 'Filtro de informe: Sobre facturado' in t and '25.000,00' in t,t
     assert stored()==initial and not errors,errors
-    print('PASS: report filters work in both company modes, including locked mode and offline, matching PDF without data changes.')
+    print('PASS: report filters work in both company modes, including both modes and offline, matching PDF without data changes.')
     print('PASS: multipage PDF, long rows and mobile-sized offline download.')
     browser.close()
