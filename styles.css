@@ -49,3 +49,7 @@
   #pending-invoice-paper td:first-child,#pending-invoice-paper td:nth-child(2){overflow-wrap:anywhere}
   #pending-invoice-paper .report-amount{white-space:nowrap}
 }
+
+/* Viajantes: usable checkboxes and scrollable navigation on smaller desktops. */
+#rep-active,#rep-bulk-list input[type="checkbox"]{width:20px;min-height:20px;height:20px;vertical-align:middle;margin-right:6px}
+@media(min-width:701px){.sidebar{overflow-y:auto}.sidebar nav{flex-shrink:0}}

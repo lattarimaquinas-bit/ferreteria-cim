@@ -298,6 +298,7 @@ function buildCommissionPeriodPdf(report,JsPDF) {
     y=13;
     block(report.company+' · Liquidación de comisiones',15,true);
     block(period+' | '+commissionModeLabel(report.mode)+' | Consulta: '+prettyDate(report.today),10);
+    if(report.salesRepName)block('Viajante: '+report.salesRepName,10,true);
     if(report.filter&&report.filter!=='all')block('Filtro de informe: '+commissionModeLabel(report.filter),10,true);
     block('Movimientos incluidos: '+report.rows.length+' | Base total: '+money(report.base),9);
     doc.setFontSize(9);doc.setFont('helvetica','bold');doc.setFillColor(232,239,235);doc.rect(left,y-3.5,width,6.5,'F');

@@ -46,7 +46,7 @@ function setup(original = JSON.stringify(empty)) {
     },setTimeout:()=>0,clearTimeout() {},downloads,pdfs,
     alert: message=>warnings.push(message),
   });
-  for (const file of ['comisiones.js','app.js']) {
+  for (const file of ['comisiones.js','viajantes.js','app.js']) {
     vm.runInContext(readFileSync(join(__dirname,'..',file),'utf8'),context,{filename:file});
   }
   vm.runInContext("download = (name,raw) => downloads.push({name,raw}); view = 'datos'; render()",context);

@@ -14,7 +14,7 @@ const BACKUP_COMPANIES = {
   '3': {id:'cabos-castelli', name:'Cabos Castelli'},
 };
 const BACKUP_VERSION = 1;
-const CRM_VERSION = '69';
+const CRM_VERSION = '70';
 const BACKUP_COLLECTIONS = {
   clients:'Clientes', products:'Productos', orders:'Pedidos', invoices:'Facturas',
   payments:'Pagos', commissionSales:'Ventas de comisiones',
@@ -199,7 +199,7 @@ function zoneDebtPanel() {
 function invoiceRows(invoices,today=date()) {
   return invoices.map(i=>{
     const days=daysOverdue(i.due,today),late=i.pending>0&&days>0, dueToday=i.pending>0&&i.due===today;
-    return `<tr class="${late?'invoice-overdue':''}"><td><button data-invoice="${esc(i.id)}">${esc(i.number)}</button>${i.commission ? `<br><small>Comisión ${i.commission.mode==="payment"?"prevista":"sobre factura"}: ${money(round(i.amount*i.commission.rate/100))}</small>` : ""}<br>${esc(client(i.clientId)?.name)}</td><td>${money(i.amount)}</td><td>${money(i.pending)}</td><td>${prettyDate(i.date)}</td><td>${prettyDate(i.due)}</td><td>${i.pending===0?'—':`${days} día${Math.abs(days)===1?'':'s'}`}</td><td><span class="badge ${late?'overdue-alert':dueToday?'invoice-due-today':i.pending>0?'invoice-current':''}">${i.pending===0?'Pagada':late?'Vencida':dueToday?'Vence hoy':i.paid>0?'Pago parcial':'Pendiente'}</span></td></tr>`;
+    return `<tr class="${late?'invoice-overdue':''}"><td><button data-invoice="${esc(i.id)}">${esc(i.number)}</button>${i.commission ? `<br><small>Comisión ${i.commission.mode==="payment"?"prevista":"sobre factura"}: ${money(round(i.amount*i.commission.rate/100))}</small>` : ""}<br>${esc(client(i.clientId)?.name)}${i.salesRepId?`<br><small>Viajante: ${esc(salesRepName(i.salesRepId))}</small>`:''}</td><td>${money(i.amount)}</td><td>${money(i.pending)}</td><td>${prettyDate(i.date)}</td><td>${prettyDate(i.due)}</td><td>${i.pending===0?'—':`${days} día${Math.abs(days)===1?'':'s'}`}</td><td><span class="badge ${late?'overdue-alert':dueToday?'invoice-due-today':i.pending>0?'invoice-current':''}">${i.pending===0?'Pagada':late?'Vencida':dueToday?'Vence hoy':i.paid>0?'Pago parcial':'Pendiente'}</span></td></tr>`;
   }).join('');
 }
 const invoiceHeaders=['Factura / cliente','Importe','Pendiente','Emisión','Vencimiento','Días al vencimiento / atraso','Estado'];
@@ -229,7 +229,7 @@ function field(label, name, value = '', type = 'text', extra = '') { return `<di
 function table(headers, rows, empty = 'Todavía no hay registros.') { return `<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${headers.length}" class="empty">${empty}</td></tr>`}</tbody></table></div>`; }
 function clientButton(c) { return `<div><button class="link" data-client="${esc(c.id)}">${esc(c.name)}</button>${c.cuit?`<br><small>CUIT ${esc(formatCuit(c.cuit))}</small>`:''}${c.zone?`<br><small>Zona: ${esc(c.zone)}</small>`:''}${c.email?`<br><small>${esc(c.email)}</small>`:''}<br><div class="actions"><button data-edit-client="${esc(c.id)}">Editar cliente</button><button data-statement="${esc(c.id)}">Estado de cuenta PDF</button><button data-history-client="${esc(c.id)}">Historial del cliente</button><button data-delete-client="${esc(c.id)}">Eliminar cliente</button></div></div>`; }
 function paymentRows(payments) {return payments.map(p=>`<tr><td><div class="actions"><button class="primary" data-receipt="${esc(p.id)}">${p.voidedAt?'Recibo anulado':'Recibo PDF'}${p.receipt?` #${p.receipt.number}`:''}</button>${p.voidedAt?'<span class="badge pending">ANULADO · no afecta el saldo</span>':`<button data-edit-payment="${esc(p.id)}">Editar pago</button><button style="color:#a13f2c" data-void-payment="${esc(p.id)}">Borrar pago</button>`}</div>${paymentDetail(p)?`<small>${esc(paymentDetail(p))}</small>`:''}</td><td>${esc(p.receipt?.clientName||client(p.clientId)?.name)}</td><td>${prettyDate(p.date)}</td><td>${money(p.amount)}</td></tr>`).join('');}
-function orderRows(orders) { return orders.map(o=>`<tr><td><div class="actions"><button data-order="${esc(o.id)}">Ver #${esc(o.number)}</button><button data-edit-order="${esc(o.id)}">Editar pedido</button><button type="button" style="color:#a13f2c" data-delete-order="${esc(o.id)}">Eliminar pedido</button><button class="primary" data-pdf="${esc(o.id)}">Descargar PDF</button></div></td><td>${esc(client(o.clientId)?.name || 'Cliente')}</td><td>${prettyDate(o.date)}</td><td>${money(o.total)}</td><td><span class="badge ${o.status==='Pendiente'?'pending':''}">${esc(o.status)}</span></td></tr>`).join(''); }
+function orderRows(orders) { return orders.map(o=>`<tr><td><div class="actions"><button data-order="${esc(o.id)}">Ver #${esc(o.number)}</button><button data-edit-order="${esc(o.id)}">Editar pedido</button><button type="button" style="color:#a13f2c" data-delete-order="${esc(o.id)}">Eliminar pedido</button><button class="primary" data-pdf="${esc(o.id)}">Descargar PDF</button></div></td><td>${esc(client(o.clientId)?.name || 'Cliente')}${o.salesRepId?`<br><small>Viajante: ${esc(salesRepName(o.salesRepId))}</small>`:''}</td><td>${prettyDate(o.date)}</td><td>${money(o.total)}</td><td><span class="badge ${o.status==='Pendiente'?'pending':''}">${esc(o.status)}</span></td></tr>`).join(''); }
 function followupPanel(today = date()) {
   const rows = db.clients
     .filter(c => /^\d{4}-\d{2}-\d{2}$/.test(c.followup) && c.followup <= today)
@@ -241,7 +241,7 @@ function followupPanel(today = date()) {
   return `<section class="panel"><h2>Seguimiento de clientes</h2>${table(['Cliente', 'Fecha', 'Estado', ''], rows, 'No hay seguimientos para hoy ni vencidos.')}</section>`;
 }
 function render() {
-  const titles = {comisiones:'Cheques y Comisiones',panel:'Resumen',clientes:'Clientes',productos:'Productos',pedidos:'Pedidos',cuentas:'Cuenta corriente',datos:'Importar y respaldar'};
+  const titles = {comisiones:'Cheques y Comisiones',viajantes:'Viajantes',panel:'Resumen',clientes:'Clientes',productos:'Productos',pedidos:'Pedidos',cuentas:'Cuenta corriente',datos:'Importar y respaldar'};
   $('#title').textContent = titles[view];
   $('#today').textContent = `${companyNames[companyId]} · ${new Date().toLocaleDateString('es-AR',{day:'numeric',month:'long',year:'numeric'})}`;
   document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
@@ -255,12 +255,12 @@ function render() {
     root.insertAdjacentHTML('beforeend', zoneDebtPanel());
   }
   if (view === 'clientes') {
-    root.innerHTML = `<section class="panel"><div class="toolbar"><input id="search" placeholder="Buscar nombre, teléfono, CUIT o zona…" aria-label="Buscar clientes"><button data-action="client">+ Nuevo cliente</button><button type="button" data-action="bulk-commission">Comisión masiva</button></div><div class="field"><label for="zone-filter">Zona</label><select id="zone-filter"><option value="">Todas las zonas</option>${[...new Set(db.clients.map(c=>c.zone||'').filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es')).map(zone=>`<option value="${esc(zone)}">${esc(zone)}</option>`).join('')}</select></div><div id="results"></div></section>`;
+    root.innerHTML = `<section class="panel"><div class="toolbar"><input id="search" placeholder="Buscar nombre, teléfono, CUIT o zona…" aria-label="Buscar clientes"><button data-action="client">+ Nuevo cliente</button><button type="button" data-action="bulk-commission">Comisión masiva</button></div><div class="field"><label for="zone-filter">Zona</label><select id="zone-filter"><option value="">Todas las zonas</option>${[...new Set(db.clients.map(c=>c.zone||'').filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es')).map(zone=>`<option value="${esc(zone)}">${esc(zone)}</option>`).join('')}</select></div><div class="field"><label for="client-rep-filter">Viajante</label><select id="client-rep-filter"><option value="all">Todos</option><option value="unassigned">Sin asignar</option>${salesRepOptions('',db,true)}</select></div><div id="results"></div></section>`;
     if (companyId==='3' && !db.clients.length && !storageBlocked) {
       $('.toolbar',root).insertAdjacentHTML('beforeend','<button type="button" id="copy-dimafe-clients">Copiar clientes de Dimafe</button>');
       $('#copy-dimafe-clients').onclick=previewDimafeClientCopy;
     }
-    const update = () => { const q = $('#search').value.toLowerCase(),zone=$('#zone-filter').value; const clients = db.clients.filter(c=>clientSearch(c).includes(q)&&(!zone||c.zone===zone)); $('#results').innerHTML = table(['Cliente','Teléfono','Descuento','Comisión','Saldo',''],clients.map(c=>`<tr><td>${clientButton(c)}</td><td>${esc(c.phone || '—')}</td><td><span class="badge">${c.discount}%</span></td><td>${isCommissionRate(c.commissionRate)?esc(c.commissionRate)+' %':'Sin definir'}</td><td>${money(balance(c.id))}</td><td><button class="link" data-payment="${esc(c.id)}">Registrar pago</button></td></tr>`).join(''),'No hay clientes para mostrar. Podés agregar uno o importarlo desde Excel.'); }; $('#search').oninput = update;$('#zone-filter').onchange=update; update();
+    const update = () => { const q = $('#search').value.toLowerCase(),zone=$('#zone-filter').value,rep=$('#client-rep-filter').value; const clients = db.clients.filter(c=>clientSearch(c).includes(q)&&(!zone||c.zone===zone)&&repMatches(c.salesRepId,rep)); $('#results').innerHTML = table(['Cliente','Teléfono','Viajante','Descuento','Comisión','Saldo',''],clients.map(c=>`<tr><td>${clientButton(c)}</td><td>${esc(c.phone || '—')}</td><td>${esc(salesRepName(c.salesRepId))}</td><td><span class="badge">${c.discount}%</span></td><td>${isCommissionRate(c.commissionRate)?esc(c.commissionRate)+' %':'Sin definir'}</td><td>${money(balance(c.id))}</td><td><button class="link" data-payment="${esc(c.id)}">Registrar pago</button></td></tr>`).join(''),'No hay clientes para mostrar. Podés agregar uno o importarlo desde Excel.'); }; $('#search').oninput = update;$('#zone-filter').onchange=$('#client-rep-filter').onchange=update; update();
   }
   if (view === 'productos') {
     root.innerHTML = `<section class="panel"><div class="toolbar"><input id="search" placeholder="Buscar por código o descripción…" aria-label="Buscar productos"><button data-action="product">+ Nuevo producto</button></div><div id="results"></div></section>`;
@@ -269,6 +269,7 @@ function render() {
   if (view === 'pedidos') root.innerHTML = `<section class="panel"><div class="section-head"><h2>Todos los pedidos</h2><button type="button" data-action="client-history" data-history-kind="orders">Historial del cliente</button></div>${table(['Pedido','Cliente','Fecha','Total','Estado'],orderRows(db.orders.slice().reverse()))}</section>`;
   if (view === 'cuentas') renderAccounts(root);
   if (view === 'comisiones') renderCommissions(root);
+  if (view === 'viajantes') renderSalesReps(root);
   if (view === 'datos') renderData(root);
   const omitted=window.INITIAL_CATALOGS?.[companyId]?.omitted;
   if(view==='productos' && omitted?.length)root.insertAdjacentHTML('afterbegin',`<details class="notice"><summary>${omitted.length} producto(s) de la lista original sin precio, no cargados</summary><ul>${omitted.map(p=>`<li>${esc(p.code)} · ${esc(p.name)}</li>`).join('')}</ul></details>`);
@@ -308,6 +309,7 @@ function previewDimafeClientCopy() {
 function editClient(id) {
   const c = client(id) || {name:'',phone:'',address:'',discount:0,opening:0,notes:'',followup:''};
   modal(id?'Editar cliente':'Nuevo cliente',`<form id="client-form"><div class="form-grid">${field('Nombre *','name',c.name,'text','required maxlength="150"')}${field('CUIT (opcional)','cuit',formatCuit(c.cuit),'text','inputmode="numeric" maxlength="13" placeholder="20-12345678-6"')}${field('Zona','zone',c.zone||'','text','maxlength="100" placeholder="Ej.: Norte, Centro, Ruta 8"')}${field('Teléfono','phone',c.phone,'tel')}${field('Dirección fiscal (facturación)','address',c.address)}${field('Dirección de entrega','delivery-address',c.deliveryAddress || '', 'text', 'maxlength="250" placeholder="Si coincide, dejala vacía"')}${field('Segunda dirección de entrega (opcional)','second-delivery-address',c.secondDeliveryAddress || '', 'text', 'maxlength="250" placeholder="Para otro local del mismo cliente"')}${field('Transporte habitual','transport',c.transport || '', 'text', 'maxlength="150"')}${field('Descuento personal (%)','discount',c.discount,'number','required min="0" max="100" step="0.01"')}${field('Saldo inicial ($)','opening',c.opening,'number','required step="0.01"')}${field('Recordatorio de seguimiento','followup',c.followup,'date')}</div><div class="field"><label for="notes">Notas</label><textarea id="notes" name="notes">${esc(c.notes)}</textarea></div><p class="help">CUIT: 11 dígitos, con o sin guiones. El saldo inicial es la deuda anterior a usar esta app; un valor negativo representa saldo a favor. El descuento solo afecta pedidos nuevos.</p><div class="form-actions"><button class="primary">Guardar cliente</button></div></form>`);
+  $('#client-form .form-grid').insertAdjacentHTML('beforeend',`<div class="field"><label for="client-sales-rep">Viajante asignado</label><select id="client-sales-rep" name="client-sales-rep"><option value="">Sin asignar</option>${salesRepOptions(c.salesRepId)}</select></div>`);
   $('#client-form .form-grid').insertAdjacentHTML('beforeend',field('Email (opcional)','email',c.email||'','email','maxlength="254" autocomplete="email" placeholder="cliente@ejemplo.com"'));
   $('#client-form .form-grid').insertAdjacentHTML('beforeend',field('Plazo de pago (días corridos)','payment-term',c.paymentTermDays,'number',`min="0" max="${MAX_PAYMENT_TERM_DAYS}" step="1" aria-describedby="payment-term-help"`));
   $('#client-form .form-grid').insertAdjacentHTML('afterend','<p class="help" id="payment-term-help">0 días indica contado. Dejalo vacío para cargar el vencimiento manualmente.</p>');
@@ -317,6 +319,8 @@ function editClient(id) {
     e.preventDefault();
     const f = new FormData(e.target);
     const record = {id:id||uid(),name:f.get('name').trim(),cuit:cuitDigits(f.get('cuit')),zone:f.get('zone').trim(),email:f.get('email').trim(),phone:f.get('phone').trim(),address:f.get('address').trim(),deliveryAddress:f.get('delivery-address').trim(),transport:f.get('transport').trim(),discount:Number(f.get('discount')),opening:round(Number(f.get('opening'))),notes:f.get('notes').trim(),followup:f.get('followup')};
+    const repId=String(f.get('client-sales-rep')||'');
+    if(repId){if(!salesRep(repId)||(repId!==c.salesRepId&&!salesRep(repId).active))return alert('Elegí un viajante activo.');record.salesRepId=repId;}
     const feeInput=String(f.get('client-fee')??'').trim();
     if (feeInput !== '') {
       const rate=Number(feeInput);
@@ -388,7 +392,7 @@ function showClient(id) {
         ['Nombre', c.name], ['CUIT', c.cuit && formatCuit(c.cuit)],
         ['Teléfono', c.phone], ['Email', c.email], ['Zona', c.zone],
         ['Dirección fiscal (facturación)', c.address], ['Dirección de entrega', c.deliveryAddress || c.address], ['Segunda dirección de entrega', c.secondDeliveryAddress],
-        ['Transporte habitual', c.transport], ['Plazo de pago', paymentTermLabel(c.paymentTermDays)]
+        ['Transporte habitual', c.transport], ['Viajante actual',salesRepName(c.salesRepId)], ['Plazo de pago', paymentTermLabel(c.paymentTermDays)]
       ];
       for (const [label, value] of fields) {
         if (!value) continue;
@@ -804,6 +808,8 @@ function editInvoice(id) {
     e.preventDefault();
     if (KEY!==companyKey) return;
     const record={id:id||uid(),clientId:select.value,number:$('#invoice-number').value.trim(),amount:round(Number($('#invoice-amount').value)),date:issued.value,due:due.value,notes:$('#invoice-notes').value.trim()};
+    const repId=id?invoice.salesRepId:client(record.clientId)?.salesRepId;
+    if(repId)record.salesRepId=repId;
     const invoiceFee = invoice.id && invoice.clientId === record.clientId ? invoice.commission : commissionTerms(client(record.clientId));
     if (invoiceFee) record.commission = invoiceFee;
     if(!record.number||!client(record.clientId)||!Number.isFinite(record.amount)||record.amount<=0)return alert('Revisá el cliente, el número y el importe.');
@@ -885,6 +891,7 @@ function payment(id) {
     if(!validTenders(tenders,amount))return alert('Revisá los importes. Cada medio debe ser mayor a cero; los eCheq y cheques necesitan su número o referencia.');
     const before=balance(id),after=round(before-amount);if(!Number.isFinite(before)||!Number.isFinite(after))return alert('Revisá los importes de la cuenta.');
     const record={id:uid(),clientId:id,amount,date:f.get('date'),note:f.get('note').trim(),receipt:{number:Math.max(0,...db.payments.map(p=>p.receipt?.number||0))+1,balanceBefore:before,balanceAfter:after,issuedAt:new Date().toISOString(),companyName:companyNames[companyId],clientName:c.name,clientPhone:c.phone,clientAddress:c.address,clientCuit:c.cuit||'',clientZone:c.zone||'',clientEmail:c.email||'',tenders,applications:paymentApplications(id,amount)}};
+    snapshotSalesRepPayment(db,record);
     const paymentFee = commissionTerms(c);
     if (paymentFee) record.commission = paymentFee;
     if(commit(n=>n.payments.push(record))){render();modal('Pago registrado',`<p>Se aplicó <strong>${money(amount)}</strong> a la cuenta de ${esc(c.name)}.</p>${record.commission?.mode==='payment'?`<p class="notice">Comisión de esta cobranza (${esc(record.commission.rate)} %): <strong>${money(round(amount*record.commission.rate/100))}</strong></p>`: db.commissionMode==='invoice'?' <p class="help">Esta empresa liquida sobre factura; el pago no genera otra comisión.</p>':' <p class="notice">Este cobro no tiene comisión asignada. Revisá la modalidad de la empresa y el porcentaje del cliente. Podés asignarla en Cheques y Comisiones sin volver a cargar el pago.</p>'}<div class="order-summary"><div class="summary-row"><span>Saldo anterior</span><span>${money(before)}</span></div><div class="summary-row total"><span>Saldo restante</span><span>${money(after)}</span></div></div><p class="help">Saldo positivo: pendiente de cobro. Saldo negativo: a favor del cliente. Saldos al momento de registrar este pago.</p><button class="primary" data-receipt="${esc(record.id)}">Descargar recibo PDF #${record.receipt.number}</button>`);}
@@ -930,6 +937,7 @@ function editPayment(id) {
     if(current.receipt){
       record.receipt={...current.receipt,tenders,applications:paymentApplications(current.clientId,amount,current.id,current.id),balanceAfter:round(current.receipt.balanceBefore-amount),editedAt:new Date().toISOString()};
     }
+    refreshSalesRepPayment(db,record,current);
     if(commit(n=>{const index=n.payments.findIndex(x=>x.id===id);if(index>=0)n.payments[index]=record;})){
       close();view='cuentas';render();toast('Pago corregido. Saldos y recibo recalculados.');
     }
@@ -1293,7 +1301,7 @@ function newOrder(id) {
       draw();
     }
   };
-  $('#order-form').onsubmit=e=>{e.preventDefault();if(owner!==companyId)return;if(original&&!db.orders.some(o=>o.id===original.id))return;if(!client($('#order-client').value))return alert('Seleccioná un cliente.');if(!lines.length)return alert('Agregá al menos un producto.');if(isAndroid && Array.from($('#order-lines').querySelectorAll('[data-qty]')).some(quantity => !validQuantity(quantity)))return;if(lines.some(l=>!Number.isFinite(l.qty)||l.qty<=0))return alert('Revisá las cantidades.');const t=totals();if(![t.subtotal,t.discountAmount,t.total].every(Number.isFinite))return alert('El importe es demasiado grande.');const requestedDelivery=deliveryAddress.value.trim();if(requestedDelivery.length>250)return alert('La dirección tiene que tener hasta 250 caracteres.');const record={...(original||{}),id:original?.id||uid(),number:original?.number||Math.max(0,...db.orders.map(o=>o.number))+1,clientId:$('#order-client').value,date:$('#order-date').value,deliveryAddress:requestedDelivery,transport:transport.value.trim(),lines:structuredClone(lines),...t,status:original?.status||'Pendiente',notes:$('#order-notes').value.trim()};if(commit(n=>{if(original)n.orders[n.orders.findIndex(o=>o.id===original.id)]=record;else n.orders.push(record);})){close();view='pedidos';render();toast(original?'Pedido actualizado. No afecta la cuenta corriente.':'Pedido guardado. No afecta la cuenta corriente.');}};
+  $('#order-form').onsubmit=e=>{e.preventDefault();if(owner!==companyId)return;if(original&&!db.orders.some(o=>o.id===original.id))return;if(!client($('#order-client').value))return alert('Seleccioná un cliente.');if(!lines.length)return alert('Agregá al menos un producto.');if(isAndroid && Array.from($('#order-lines').querySelectorAll('[data-qty]')).some(quantity => !validQuantity(quantity)))return;if(lines.some(l=>!Number.isFinite(l.qty)||l.qty<=0))return alert('Revisá las cantidades.');const t=totals();if(![t.subtotal,t.discountAmount,t.total].every(Number.isFinite))return alert('El importe es demasiado grande.');const requestedDelivery=deliveryAddress.value.trim();if(requestedDelivery.length>250)return alert('La dirección tiene que tener hasta 250 caracteres.');const record={...(original||{}),id:original?.id||uid(),number:original?.number||Math.max(0,...db.orders.map(o=>o.number))+1,clientId:$('#order-client').value,date:$('#order-date').value,deliveryAddress:requestedDelivery,transport:transport.value.trim(),lines:structuredClone(lines),...t,status:original?.status||'Pendiente',notes:$('#order-notes').value.trim()};if(!original&&client(record.clientId)?.salesRepId)record.salesRepId=client(record.clientId).salesRepId;if(commit(n=>{if(original)n.orders[n.orders.findIndex(o=>o.id===original.id)]=record;else n.orders.push(record);})){close();view='pedidos';render();toast(original?'Pedido actualizado. No afecta la cuenta corriente.':'Pedido guardado. No afecta la cuenta corriente.');}};
 }
 function defaultDeliveryAddress(customer) {
   return customer?.deliveryAddress?.trim() || customer?.address?.trim() || '';
@@ -1721,7 +1729,9 @@ async function downloadOrderPdf(id,button) {
 }
 function download(name,content,type) {const url=URL.createObjectURL(new Blob([content],{type}));const a=document.createElement('a');a.href=url;a.download=`empresa-${companyId}-${name}`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
 function backupCounts(data) {
-  return Object.fromEntries(Object.keys(BACKUP_COLLECTIONS).map(key=>[key,data[key]?.length ?? 0]));
+  const counts=Object.fromEntries(Object.keys(BACKUP_COLLECTIONS).map(key=>[key,data[key]?.length ?? 0]));
+  if(data.salesReps!==undefined)counts.salesReps=data.salesReps.length;
+  return counts;
 }
 async function sha256(value) {
   if (!globalThis.crypto?.subtle) throw Error('Abrí el CRM por HTTPS o localhost para verificar el respaldo.');
@@ -1797,7 +1807,7 @@ async function previewRestore(input) {
     const blocked = result.blocked || (source!==destination ? 'El respaldo pertenece a otra empresa.' : '');
     const target = companyNames[companyId]===destination.name ? destination.name : `${destination.name} (${companyNames[companyId]})`;
     const metadata = backup ? `<p>Fecha <strong>${esc(new Date(backup.createdAt).toLocaleString('es-AR'))}</strong> · CRM <strong>v${backup.appVersion}</strong> · Formato <strong>v${backup.version}</strong></p>` : '';
-    const records = counts ? table(['Datos','Registros'],Object.entries(BACKUP_COLLECTIONS).map(([name,label])=>`<tr><td>${label}</td><td>${counts[name]}</td></tr>`).join('')) : '';
+    const records = counts ? table(['Datos','Registros'],Object.entries({...BACKUP_COLLECTIONS,...(counts.salesReps!==undefined?{salesReps:'Viajantes'}:{})}).map(([name,label])=>`<tr><td>${label}</td><td>${counts[name]}</td></tr>`).join('')) : '';
     if (result.newCompany) {
       modal('Recuperar empresa desde respaldo',`<p>Archivo <strong>${esc(file.name)}</strong></p>
         <p>Este respaldo identifica a <strong>${esc(source.name)}</strong>, que no está registrada en este dispositivo. Se creará una empresa aparte, sin reemplazar ${esc(target)} ni ninguna otra empresa.</p>${metadata}${records}
@@ -1962,6 +1972,7 @@ function validateBackup(data) {
     const terms = movement.commission;
     if (terms !== undefined && (!terms || !['invoice','payment'].includes(terms.mode) || !isCommissionRate(terms.rate))) fail();
   }
+  if(!validateSalesReps(data))fail();
   for(const c of data.clients)if(!text(c.name)||!c.name.trim()||!['phone','address','notes','followup'].every(k=>text(c[k]))||!finite(c.discount)||c.discount<0||c.discount>100||!finite(c.opening))fail();
   for(const c of data.clients)if((c.cuit!==undefined&&(!text(c.cuit)||!validCuit(c.cuit)))||(c.zone!==undefined&&(!text(c.zone)||c.zone.length>100)))fail();
   for(const c of data.clients)if(c.email!==undefined&&(!text(c.email)||!validEmail(c.email)))fail();
