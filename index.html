@@ -18,6 +18,7 @@
   <script defer src="viajantes.js"></script>
   <script defer src="app.js"></script>
   <script defer src="offline.js"></script>
+  <script defer src="central-launcher.js"></script>
 </head>
 <body>
   <aside class="sidebar">
@@ -38,6 +39,7 @@
   <main>
     <header><div><p class="eyebrow" id="today"></p><h1 id="title">Resumen</h1></div><button class="primary" id="new-order">+ Nuevo pedido</button></header>
     <div id="storage-warning" class="notice" hidden></div>
+    <section class="notice" aria-label="CIM Central"><strong>CIM Central sincronizado</strong><p id="central-launch-notice">Si ya vinculaste tus datos al CIM Central, abrilo desde acá. Esta copia local queda separada como respaldo.</p><div class="actions"><button type="button" id="open-central" class="primary">Abrir CIM Central</button><label><input id="remember-central" type="checkbox"> Abrir CIM Central al iniciar este ícono</label></div></section>
     <div id="offline-status" class="notice" role="status"><span id="offline-message">Preparando el uso sin conexión… Abrí la app con internet la primera vez.</span> <button id="offline-update" hidden>Actualizar app</button><button id="offline-retry" hidden>Reintentar</button></div>
     <div id="content"></div>
     <footer>Datos guardados en este navegador. Hacé un respaldo periódicamente.</footer>

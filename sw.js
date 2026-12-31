@@ -1,9 +1,9 @@
 'use strict';
 // Cambiar VERSION al publicar nuevas versiones de los archivos de la app.
-const VERSION='2026-12-29-respaldos-v71';
+const VERSION='2026-12-31-acceso-central-v72';
 const PREFIX=`ferreteria-offline-${encodeURIComponent(self.registration.scope)}-`;
 const CACHE=PREFIX+VERSION;
-const FILES=['index.html','styles.css','app.js','comisiones.js','viajantes.js','catalogos.js','offline.js','xlsx.full.min.js','jspdf.umd.min.js','manifest.webmanifest','icon.svg','icon-192.png','icon-512.png','apple-touch-icon.png','logos/bonfigli-oscuro.png','logos/dimafer-oscuro.png'];
+const FILES=['index.html','styles.css','app.js','comisiones.js','viajantes.js','catalogos.js','offline.js','central-launcher.js','xlsx.full.min.js','jspdf.umd.min.js','manifest.webmanifest','icon.svg','icon-192.png','icon-512.png','apple-touch-icon.png','logos/bonfigli-oscuro.png','logos/dimafer-oscuro.png'];
 const urls=FILES.map(file=>new URL(file,self.registration.scope).href);
 
 self.addEventListener('install',event=>{
